@@ -1027,6 +1027,22 @@ def main():
                 check=True,
             )
             candidate_addon = combined_addon
+        # fuxi mirror: build the camera HAL and stage it into the gpuaddon as camera/MediaCapture
+        cam_dir = work / 'fuxi-camera'
+        subprocess.run(
+            [sys.executable, str(device / 'scripts/build-camera-hal.py'), str(cam_dir), args.target],
+            cwd=device,
+            check=True,
+        )
+        cam_addon = work / 'gpuaddon-camera.bin'
+        subprocess.run(
+            [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+             str(candidate_addon), str(cam_addon),
+             'camera/MediaCapture', str(cam_dir / 'MediaCapture')],
+            cwd=unixnu,
+            check=True,
+        )
+        candidate_addon = cam_addon
         hashes = mod.addon_hashes(candidate_addon, work / 'addon')
         if not hashes:
             raise SystemExit('No verified executable CDHashes extracted from GPU addon')
