@@ -134,9 +134,42 @@ jobs:
         with:
           path: UniXNU/build/adreno-metal-bridge/ios27
           key: m2v-bridge-ios27-${{ hashFiles('UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/drivers/AdrenoMetal/bridge/*.rs', 'UniXNU/drivers/AdrenoMetal/bridge/patches/*.patch', 'UniXNU/drivers/AdrenoMetal/shaders/*.ll', 'UniXNU/scripts/build-adreno-metal-bridge.py') }}
+      - name: camera v57 plists
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          set -e
+          out="$RUNNER_TEMP/camera-v57"
+          src="$RUNNER_TEMP/camera-v57-src"
+          rm -rf "$out" "$src"; mkdir -p "$out" "$src"
+          found=0
+          for comp in "Cryptex1,SystemOS" "OS"; do
+            [ "$found" = 0 ] || break
+            img=$(python3 ../UniXNU/unixnu ipsw fetch --os "${{ inputs.os }}" -D . "$comp" | tail -n 1)
+            echo "fetched $comp -> $img"
+            key=$(ipsw fw aea --key "$img" 2>/dev/null | sed -n 's/^base64://p' | head -n 1 || true)
+            [ -n "$key" ] || { echo "no aea key for $img"; continue; }
+            safe=$(echo "$comp" | tr ',' '_')
+            dmg="$RUNNER_TEMP/$safe.dmg"
+            aea decrypt -i "$img" -o "$dmg" -key-value "$key"
+            mnt="$RUNNER_TEMP/mnt-$safe"
+            mkdir -p "$mnt"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+            v57=$(find "$mnt" -type d -name V57 -path '*CMCapture.framework*' 2>/dev/null | head -n 1 || true)
+            echo "v57: $v57"
+            if [ -n "$v57" ]; then cp -R "$v57"/. "$src"/; found=1; fi
+            hdiutil detach "$mnt" || true
+            rm -f "$dmg"
+          done
+          [ "$found" = 1 ] || { echo 'CMCapture V57 plists not found in SystemOS or OS'; exit 1; }
+          ls -la "$src" | head
+          python3 scripts/sanitize-camera-v57.py --source "$src" --output "$out"
+          ls -la "$out" | head
       - name: gpu addon and owner trust
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
+        env:
+          CAMERA_V57_DIR: ${{ runner.temp }}/camera-v57
         run: |
           python3 scripts/build-fuxi-gpu-addon.py \
             --unixnu ../UniXNU \
