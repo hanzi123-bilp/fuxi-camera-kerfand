@@ -1043,6 +1043,17 @@ def main():
             check=True,
         )
         candidate_addon = cam_addon
+        v57 = os.environ.get('CAMERA_V57_DIR')
+        if v57 and Path(v57).is_dir():
+            cam57_addon = work / 'gpuaddon-camera-v57.bin'
+            subprocess.run(
+                [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+                 str(candidate_addon), str(cam57_addon),
+                 'camera-v57', str(Path(v57))],
+                cwd=unixnu,
+                check=True,
+            )
+            candidate_addon = cam57_addon
         hashes = mod.addon_hashes(candidate_addon, work / 'addon')
         if not hashes:
             raise SystemExit('No verified executable CDHashes extracted from GPU addon')
