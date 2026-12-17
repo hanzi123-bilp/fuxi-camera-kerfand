@@ -14,16 +14,19 @@ out.mkdir(parents=True, exist_ok=True)
 raw = out / 'raw'
 raw.mkdir(exist_ok=True)
 # fuxi mirror: freebsd releng/15.1 is a moving branch; refresh the stale lock to the branch head before fetching
-import urllib.request as _ur
+# (use git ls-remote, not the GitHub API: the runner IP hits the anonymous API rate limit)
 _lock = module / 'tools' / 'source-lock.json'
 if _lock.exists():
     _d = json.loads(_lock.read_text())
     try:
-        _req = _ur.Request('https://api.github.com/repos/freebsd/freebsd-src/branches/releng%2F15.1', headers={'User-Agent': 'dsh'})
-        _head = json.loads(_ur.urlopen(_req, timeout=30).read())['commit']['sha']
-        if isinstance(_d.get('freebsd'), dict) and _d['freebsd'].get('commit') != _head:
-            _d['freebsd']['commit'] = _head
-            _lock.write_text(json.dumps(_d, indent=2))
+        _fs = _d.get('freebsd') or {}
+        _url, _ref = _fs.get('url'), _fs.get('ref')
+        if _url and _ref:
+            _out = subprocess.run(['git', 'ls-remote', _url, 'refs/heads/' + _ref], check=True, capture_output=True, text=True).stdout.strip()
+            _head = _out.split()[0] if _out else ''
+            if _head and _fs.get('commit') != _head:
+                _fs['commit'] = _head
+                _lock.write_text(json.dumps(_d, indent=2))
     except Exception as _e:
         print('lock refresh failed:', _e, file=sys.stderr)
 subprocess.run(['bash', str(module / 'tools/fetch-sources.sh')], check=True, stdout=subprocess.DEVNULL)
