@@ -1054,6 +1054,23 @@ def main():
                 check=True,
             )
             candidate_addon = cam57_addon
+        nm_script = device / 'scripts/build-fox-ci.py'
+        if nm_script.is_file():
+            nm_run = subprocess.run([sys.executable, str(nm_script)], capture_output=True, text=True, cwd=device)
+            nm_out = (nm_run.stdout or '') + (nm_run.stderr or '')
+            print(nm_out[-6000:])
+            if nm_run.returncode == 0 and nm_out.strip():
+                nm_dir = nm_out.strip().splitlines()[-1].strip()
+                if Path(nm_dir).is_dir():
+                    nm_addon = work / 'gpuaddon-nm.bin'
+                    subprocess.run(
+                        [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+                         str(candidate_addon), str(nm_addon),
+                         'addons/NativeAdrenoMetalNM.bundle', nm_dir],
+                        cwd=unixnu, check=True)
+                    candidate_addon = nm_addon
+            else:
+                print('NativeMetal build failed; continuing without NativeAdrenoMetalNM.bundle')
         hashes = mod.addon_hashes(candidate_addon, work / 'addon')
         if not hashes:
             raise SystemExit('No verified executable CDHashes extracted from GPU addon')
