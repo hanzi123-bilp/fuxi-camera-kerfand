@@ -137,7 +137,7 @@ def main():
     if addon.exists():
         shutil.rmtree(addon)
     shutil.copytree(bundle, addon)
-    print(str(addon))
+    print('NM_ADDON_DIR=' + str(addon), flush=True)
 
 
 if __name__ == '__main__':
