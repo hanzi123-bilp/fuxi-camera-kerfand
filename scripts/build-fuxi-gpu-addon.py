@@ -1060,8 +1060,9 @@ def main():
             nm_out = (nm_run.stdout or '') + (nm_run.stderr or '')
             print(nm_out)
             if nm_run.returncode == 0 and nm_out.strip():
-                nm_dir = nm_out.strip().splitlines()[-1].strip()
-                if Path(nm_dir).is_dir():
+                nm_dir = next((l.split('NM_ADDON_DIR=', 1)[1].strip() for l in nm_out.splitlines() if l.startswith('NM_ADDON_DIR=')), '')
+                print('NativeMetal addon dir:', repr(nm_dir), 'exists:', bool(nm_dir) and Path(nm_dir).is_dir())
+                if nm_dir and Path(nm_dir).is_dir():
                     nm_addon = work / 'gpuaddon-nm.bin'
                     subprocess.run(
                         [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
@@ -1069,6 +1070,9 @@ def main():
                          'addons/NativeAdrenoMetalNM.bundle', nm_dir],
                         cwd=unixnu, check=True)
                     candidate_addon = nm_addon
+                    print('NativeAdrenoMetalNM.bundle staged into gpuaddon:', nm_addon)
+                else:
+                    print('NativeMetal addon dir missing; skipping NM bundle')
             else:
                 print('NativeMetal build failed; continuing without NativeAdrenoMetalNM.bundle')
         hashes = mod.addon_hashes(candidate_addon, work / 'addon')
