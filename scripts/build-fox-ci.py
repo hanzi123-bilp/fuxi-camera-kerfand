@@ -74,10 +74,12 @@ def main():
     t = t.replace('/Users/kerfand/UniXNU-Fuxi-iOS27', str(W))
     bf.write_text(t)
 
-    # 4. Rust FFI staticlib for iOS (expected at work/nm-target-fox/arm64e-apple-ios/release/)
-    run(['rustup', 'target', 'add', 'aarch64-apple-ios'])
-    run(['cargo', 'build', '--release', '--target', 'aarch64-apple-ios', '-p', 'native-metal-v2-ffi'], cwd=NM)
-    src = NM / 'target/aarch64-apple-ios/release/libnative_metal_v2_ffi.a'
+    # 4. Rust FFI staticlib for arm64e iOS: rustc has a builtin tier-3 arm64e-apple-ios target but
+    # ships no prebuilt std, so build it with nightly + build-std (an arm64 staticlib fails the arm64e link).
+    run(['rustup', 'toolchain', 'install', 'nightly', '--profile', 'minimal', '--component', 'rust-src'])
+    run(['cargo', '+nightly', 'build', '-Z', 'build-std=std,panic_abort', '--release', '--target', 'arm64e-apple-ios',
+         '-p', 'native-metal-v2-ffi'], cwd=NM)
+    src = NM / 'target/arm64e-apple-ios/release/libnative_metal_v2_ffi.a'
     if not src.is_file():
         raise SystemExit('rust staticlib not produced: %s' % src)
     dst = W / 'work/nm-target-fox/arm64e-apple-ios/release/libnative_metal_v2_ffi.a'
