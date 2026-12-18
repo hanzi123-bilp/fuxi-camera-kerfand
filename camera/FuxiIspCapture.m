@@ -169,20 +169,60 @@ static FuxiCrop fuxi_center_crop(uint32_t w, uint32_t h) {
 // Reverse both cell axes together, preserving the four RAW10 phases.
 static inline uint32_t fuxi_cell509(uint32_t start,uint32_t span,uint32_t pos,uint32_t size) {
     uint32_t i=(uint64_t)pos*span/size;
-    return (start+((gLiveSensor==2) ? i : span-1-i))*2;
+    return (start+((gLiveSensor==0 || gLiveSensor==1) ? span-1-i : i))*2;
 }
 typedef struct { int b,g,r; } FuxiRGB509;
+static int gWbGain[3] = {58, 32, 62};   /* B,G,R in Q4; the main camera is auto-balanced by fuxi_wb_update() */
+static uint32_t gWbSensor = 0xffffffffu, gWbMode = 0xffffffffu;
+
+/* Gray-world auto white balance for the main camera (sensor 0).  The fixed per-sensor gains left the
+ * main camera badly yellow in warm light; sampling the raw Bayer channels and equalising their means
+ * adapts to the light instead.  Called on the fill path (30 Hz), smoothed with an EMA so gains do not
+ * flicker; other sensors keep their nominal fixed gains. */
+static void fuxi_wb_update(void) {
+    static const int nominal[4][3] = {{58,32,62},{128,96,128},{52,32,56},{39,24,40}};
+    const uint32_t s = gLiveSensor < 4 ? gLiveSensor : 0;
+    if (gWbSensor != gLiveSensor || gWbMode != gLiveMode) {
+        gWbGain[0] = nominal[s][0]; gWbGain[1] = nominal[s][1]; gWbGain[2] = nominal[s][2];
+        gWbSensor = gLiveSensor; gWbMode = gLiveMode;
+    }
+    if (s != 0) return;
+    const uint8_t *src = gLiveRawBuf;
+    const uint32_t sw = gLiveW, sh = gLiveH;
+    if (!src || sw < 128 || sh < 128) return;
+    uint64_t sb = 0, sg = 0, sr = 0, cnt = 0;
+    for (unsigned j = 0; j < 48; ++j)
+        for (unsigned i = 0; i < 48; ++i) {
+            unsigned x = (sw/4 + (uint32_t)((uint64_t)i*sw/2/48)) & ~1u;
+            unsigned y = (sh/4 + (uint32_t)((uint64_t)j*sh/2/48)) & ~1u;
+            int a = fuxi_raw10_8(src,x,y), c = fuxi_raw10_8(src,x+1,y), d = fuxi_raw10_8(src,x,y+1), e = fuxi_raw10_8(src,x+1,y+1);
+            int b = a, g = (c+d)>>1, r = e;
+            if (b >= 250 || g >= 250 || r >= 250) continue;   /* skip clipped samples */
+            b -= 16; g -= 16; r -= 16;
+            if (b < 0) b = 0; if (g < 0) g = 0; if (r < 0) r = 0;
+            sb += (uint64_t)b; sg += (uint64_t)g; sr += (uint64_t)r; ++cnt;
+        }
+    if (cnt >= 64 && sb > cnt && sg > cnt && sr > cnt) {
+        int kB = (int)(32ull * sg / sb);
+        int kR = (int)(32ull * sg / sr);
+        if (kB < 8) kB = 8; if (kB > 255) kB = 255;
+        if (kR < 8) kR = 8; if (kR > 255) kR = 255;
+        gWbGain[0] = (gWbGain[0] * 3 + kB) / 4;
+        gWbGain[2] = (gWbGain[2] * 3 + kR) / 4;
+        gWbGain[1] = 32;
+    }
+}
+
 static inline FuxiRGB509 fuxi_rgb509(int a,int c,int d,int e) {
     bool diag=gLiveSensor==3 || (gLiveSensor==2 && gLiveMode==0);
     int b=(diag?c:a)-16, g=((diag?a+e:c+d)>>1)-16, r=(diag?d:e)-16;
-    // Q4 gains from unsaturated grid samples, black level 16.
-    static const int gain[4][3]={{32,32,160},{128,96,128},{52,32,56},{39,24,40}};
-    const int *k=gain[gLiveSensor<4?gLiveSensor:0];
+    const int *k=gWbGain;
     return (FuxiRGB509){fuxi_gamma8(b*k[0]/16),fuxi_gamma8(g*k[1]/16),fuxi_gamma8(r*k[2]/16)};
 }
 
 static void fuxi_live_fill_nv12(uint8_t *yPlane, size_t yStride, uint8_t *uvPlane, size_t uvStride,
                                 uint32_t w, uint32_t h) {
+    fuxi_wb_update();
     const uint8_t *src = gLiveRawBuf;
     const uint32_t sw = gLiveW, sh = gLiveH;
     static uint32_t sLiveLog = 0;
@@ -249,6 +289,7 @@ static void fuxi_live_fill_nv12(uint8_t *yPlane, size_t yStride, uint8_t *uvPlan
 
 static void fuxi_live_fill_nv12_10bit(uint8_t *yPlane, size_t yStride, uint8_t *uvPlane, size_t uvStride,
                                       uint32_t w, uint32_t h) {
+    fuxi_wb_update();
     const uint8_t *src = gLiveRawBuf;
     const FuxiCrop crop = fuxi_center_crop(w,h);
     uint32_t offsets[4096];
@@ -282,6 +323,7 @@ static void fuxi_live_fill_nv12_10bit(uint8_t *yPlane, size_t yStride, uint8_t *
 }
 
 static void fuxi_live_fill_bgra(uint8_t *base, size_t stride, uint32_t w, uint32_t h) {
+    fuxi_wb_update();
     const uint8_t *src = gLiveRawBuf;
     const FuxiCrop crop = fuxi_center_crop(w,h);
     for (uint32_t oy = 0; oy < h; ++oy) {
