@@ -169,14 +169,14 @@ static FuxiCrop fuxi_center_crop(uint32_t w, uint32_t h) {
 // Reverse both cell axes together, preserving the four RAW10 phases.
 static inline uint32_t fuxi_cell509(uint32_t start,uint32_t span,uint32_t pos,uint32_t size) {
     uint32_t i=(uint64_t)pos*span/size;
-    return (start+((gLiveSensor==1 || gLiveSensor==2) ? i : span-1-i))*2;
+    return (start+((gLiveSensor==2) ? i : span-1-i))*2;
 }
 typedef struct { int b,g,r; } FuxiRGB509;
 static inline FuxiRGB509 fuxi_rgb509(int a,int c,int d,int e) {
     bool diag=gLiveSensor==3 || (gLiveSensor==2 && gLiveMode==0);
     int b=(diag?c:a)-16, g=((diag?a+e:c+d)>>1)-16, r=(diag?d:e)-16;
     // Q4 gains from unsaturated grid samples, black level 16.
-    static const int gain[4][3]={{58,32,62},{128,96,128},{52,32,56},{39,24,40}};
+    static const int gain[4][3]={{32,32,160},{128,96,128},{52,32,56},{39,24,40}};
     const int *k=gain[gLiveSensor<4?gLiveSensor:0];
     return (FuxiRGB509){fuxi_gamma8(b*k[0]/16),fuxi_gamma8(g*k[1]/16),fuxi_gamma8(r*k[2]/16)};
 }
