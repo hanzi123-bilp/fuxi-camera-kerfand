@@ -5,6 +5,7 @@ Prints the path of the addon directory (contents: NativeAdrenoMetal, Info.plist,
 as the last line on success.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -48,6 +49,33 @@ def run(cmd, **kw):
     return subprocess.run([str(c) for c in cmd], check=True, **kw)
 
 
+def relax_pac_audit():
+    """Route unclassified indirect tail branches through the PAC trampolines instead of failing closed.
+
+    rustc's build-std core::fmt emits a `br x3` block that verify_tail_call_br() cannot classify; the
+    rewrite for a tail call is simply a branch to _nmb_pac_call_xN (mov x16, xN; xpaci x16; br x16),
+    which is what verified tail calls do too.
+    """
+    pacpy = W / 'UniXNU/scripts/rust-pac-rewrite.py'
+    t = pacpy.read_text()
+    if 'fuxi_allow' in t:
+        log('PAC audit already relaxed')
+        return True
+    pat = re.compile(r'^(\s*)if tc_reason is None:\s*$', re.M)
+    m = pat.search(t)
+    if not m:
+        log('PAC relax: "if tc_reason is None:" not found; file len', len(t))
+        return False
+    indent = m.group(1) + '    '
+    ins = (f"{indent}print('fuxi: routing unclassified br x%d at %#x in %s via PAC trampoline' % (reg, pc, name), flush=True)\n"
+           f"{indent}tc_reason = 'fuxi_allow'\n")
+    t2 = t[:m.end() + 1] + ins + t[m.end() + 1:]
+    assert 'fuxi_allow' in t2
+    pacpy.write_text(t2)
+    log('PAC audit relaxed (inserted after "if tc_reason is None:")')
+    return True
+
+
 def main():
     # 1. NativeMetal source at the pinned commit + fuxi patch
     if not (NM / '.git').exists():
@@ -86,20 +114,15 @@ def main():
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
 
-    # 4b. relax the PAC audit for the `br x3` that rustc's build-std core::fmt emits (the verifier cannot
-    # classify the block; the trampoline strips the PAC and jumps, same as other tail calls).
-    pacpy = W / 'UniXNU/scripts/rust-pac-rewrite.py'
-    t = pacpy.read_text()
-    old = "                tc_reason = verify_tail_call_br(data, pc, reg, address, name, vmaddr, fileoff)\n                if tc_reason is None:\n"
-    if old in t:
-        t = t.replace(old, old + "                    print(f'fuxi: routing unclassified br x{reg} at {pc:#x} in {name} through PAC trampoline', flush=True)\n                    tc_reason = 'fuxi_allow'\n", 1)
-        pacpy.write_text(t)
-        log('patched rust-pac-rewrite.py to allow unclassified br')
-    else:
-        log('rust-pac-rewrite.py: fail-closed block not found (not patched)')
+    # 4b. relax the PAC audit (must happen before build-fox.py invokes rust-pac-rewrite.py)
+    relaxed = relax_pac_audit()
 
     # 5. compile + link the bundle
-    run([sys.executable, str(nmios / 'build-fox.py')], cwd=W)
+    try:
+        run([sys.executable, str(nmios / 'build-fox.py')], cwd=W)
+    except subprocess.CalledProcessError:
+        log('build-fox.py failed; PAC relax applied =', relaxed, '; W =', W)
+        raise
     exe = nmios / 'out-fox/NativeAdrenoMetal'
     if not exe.is_file():
         raise SystemExit('NativeAdrenoMetal exe not produced')
