@@ -196,7 +196,7 @@ static void fuxi_wb_update(void) {
             unsigned x = (sw/4 + (uint32_t)((uint64_t)i*sw/2/48)) & ~1u;
             unsigned y = (sh/4 + (uint32_t)((uint64_t)j*sh/2/48)) & ~1u;
             int a = fuxi_raw10_8(src,x,y), c = fuxi_raw10_8(src,x+1,y), d = fuxi_raw10_8(src,x,y+1), e = fuxi_raw10_8(src,x+1,y+1);
-            int b = a, g = (c+d)>>1, r = e;
+            int b = e, g = (c+d)>>1, r = a;   /* IMX800 wide is RGGB */
             if (b >= 250 || g >= 250 || r >= 250) continue;   /* skip clipped samples */
             b -= 16; g -= 16; r -= 16;
             if (b < 0) b = 0; if (g < 0) g = 0; if (r < 0) r = 0;
@@ -215,7 +215,13 @@ static void fuxi_wb_update(void) {
 
 static inline FuxiRGB509 fuxi_rgb509(int a,int c,int d,int e) {
     bool diag=gLiveSensor==3 || (gLiveSensor==2 && gLiveMode==0);
-    int b=(diag?c:a)-16, g=((diag?a+e:c+d)>>1)-16, r=(diag?d:e)-16;
+    int b, g, r;
+    if (gLiveSensor == 0) {
+        /* IMX800 wide sensor is RGGB (a=R, c/d=G, e=B); the other sensors are BGGR/GBRG. */
+        b = e - 16; g = ((c+d)>>1) - 16; r = a - 16;
+    } else {
+        b = (diag?c:a) - 16; g = ((diag?a+e:c+d)>>1) - 16; r = (diag?d:e) - 16;
+    }
     const int *k=gWbGain;
     return (FuxiRGB509){fuxi_gamma8(b*k[0]/16),fuxi_gamma8(g*k[1]/16),fuxi_gamma8(r*k[2]/16)};
 }
