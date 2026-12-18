@@ -1058,7 +1058,7 @@ def main():
         if nm_script.is_file():
             nm_run = subprocess.run([sys.executable, str(nm_script)], capture_output=True, text=True, cwd=device)
             nm_out = (nm_run.stdout or '') + (nm_run.stderr or '')
-            print(nm_out[-6000:])
+            print(nm_out)
             if nm_run.returncode == 0 and nm_out.strip():
                 nm_dir = nm_out.strip().splitlines()[-1].strip()
                 if Path(nm_dir).is_dir():
