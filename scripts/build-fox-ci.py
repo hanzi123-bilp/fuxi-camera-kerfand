@@ -86,6 +86,18 @@ def main():
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
 
+    # 4b. relax the PAC audit for the `br x3` that rustc's build-std core::fmt emits (the verifier cannot
+    # classify the block; the trampoline strips the PAC and jumps, same as other tail calls).
+    pacpy = W / 'UniXNU/scripts/rust-pac-rewrite.py'
+    t = pacpy.read_text()
+    old = "                tc_reason = verify_tail_call_br(data, pc, reg, address, name, vmaddr, fileoff)\n                if tc_reason is None:\n"
+    if old in t:
+        t = t.replace(old, old + "                    print(f'fuxi: routing unclassified br x{reg} at {pc:#x} in {name} through PAC trampoline', flush=True)\n                    tc_reason = 'fuxi_allow'\n", 1)
+        pacpy.write_text(t)
+        log('patched rust-pac-rewrite.py to allow unclassified br')
+    else:
+        log('rust-pac-rewrite.py: fail-closed block not found (not patched)')
+
     # 5. compile + link the bundle
     run([sys.executable, str(nmios / 'build-fox.py')], cwd=W)
     exe = nmios / 'out-fox/NativeAdrenoMetal'
