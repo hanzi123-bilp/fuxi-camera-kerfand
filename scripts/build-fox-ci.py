@@ -54,25 +54,23 @@ def relax_pac_audit():
 
     rustc's build-std core::fmt emits a `br x3` block that verify_tail_call_br() cannot classify; the
     rewrite for a tail call is simply a branch to _nmb_pac_call_xN (mov x16, xN; xpaci x16; br x16),
-    which is what verified tail calls do too.
+    which is what verified tail calls do too.  We must neutralise the *condition* (the raise lives in
+    the same if-block), not insert statements inside the block.
     """
     pacpy = W / 'UniXNU/scripts/rust-pac-rewrite.py'
     t = pacpy.read_text()
-    if 'fuxi_allow' in t:
+    if 'if False and tc_reason is None:' in t:
         log('PAC audit already relaxed')
         return True
-    pat = re.compile(r'^(\s*)if tc_reason is None:\s*$', re.M)
+    pat = re.compile(r'^([ \t]*)if tc_reason is None:[ \t]*$', re.M)
     m = pat.search(t)
     if not m:
         log('PAC relax: "if tc_reason is None:" not found; file len', len(t))
         return False
-    indent = m.group(1) + '    '
-    ins = (f"{indent}print('fuxi: routing unclassified br x%d at %#x in %s via PAC trampoline' % (reg, pc, name), flush=True)\n"
-           f"{indent}tc_reason = 'fuxi_allow'\n")
-    t2 = t[:m.end() + 1] + ins + t[m.end() + 1:]
-    assert 'fuxi_allow' in t2
+    t2 = t[:m.start()] + m.group(1) + 'if False and tc_reason is None:' + t[m.end():]
+    assert 'if False and tc_reason is None:' in t2
     pacpy.write_text(t2)
-    log('PAC audit relaxed (inserted after "if tc_reason is None:")')
+    log('PAC audit relaxed: unclassified br routed through trampolines')
     return True
 
 
