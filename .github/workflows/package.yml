@@ -147,13 +147,13 @@ jobs:
             [ "$found" = 0 ] || break
             img=$(python3 ../UniXNU/unixnu ipsw fetch --os "${{ inputs.os }}" -D . "$comp" | tail -n 1)
             echo "fetched $comp -> $img"
-            key=$(ipsw fw aea --key "$img" 2>/dev/null | sed -n 's/^base64://p' | head -n 1 || true)
-            [ -n "$key" ] || { echo "no aea key for $img"; continue; }
             safe=$(echo "$comp" | tr ',' '_')
-            dmg="$RUNNER_TEMP/$safe.dmg"
-            aea decrypt -i "$img" -o "$dmg" -key-value "$key"
-            mnt="$RUNNER_TEMP/mnt-$safe"
-            mkdir -p "$mnt"
+            aeadir="$RUNNER_TEMP/aea-$safe"; rm -rf "$aeadir"; mkdir -p "$aeadir"
+            ipsw fw aea "$img" -o "$aeadir" || { echo "aea decrypt failed for $comp"; continue; }
+            dmg=$(ls "$aeadir"/*.dmg 2>/dev/null | head -n 1 || true)
+            echo "dmg: $dmg"
+            [ -n "$dmg" ] || { echo "no dmg produced for $comp"; continue; }
+            mnt="$RUNNER_TEMP/mnt-$safe"; rm -rf "$mnt"; mkdir -p "$mnt"
             hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
             v57=$(find "$mnt" -type d -name V57 -path '*CMCapture.framework*' 2>/dev/null | head -n 1 || true)
             echo "v57: $v57"
