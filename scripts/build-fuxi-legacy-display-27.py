@@ -993,8 +993,6 @@ extern "C" void sheng_display_standby_notify(bool) {{}}
 extern "C" void sheng_display_standby_wait_awake(void) {{}}
 extern "C" void sheng_gpu_note_display_wait(void) {{}}
 {adreno_stubs}''')
-support.write_text(support.read_text().replace('{adreno_stubs}', '').replace('\n{adreno_stubs}', ''))
-support.write_text(support.read_text() + '\nextern "C" uint32_t native_adreno_submit_count(void) {return 0;}\n')
 compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
 compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o')
 compile_cpp(thermal_probe_source, OUT / 'ThermalProbe.o', extra=['-I', str(DEVICE / 'package')])

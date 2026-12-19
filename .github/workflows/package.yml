@@ -52,12 +52,6 @@ jobs:
         working-directory: UniXNU-fuxi
         run: |
           bash scripts/apply-upstream-patches.sh ../UniXNU
-      - name: update Adreno740 to newer main (native_adreno_submit_count)
-        working-directory: UniXNU-fuxi
-        run: |
-          git -C ../UniXNU/drivers/Adreno740 fetch --depth 1 origin main
-          git -C ../UniXNU/drivers/Adreno740 checkout FETCH_HEAD
-          git -C ../UniXNU/drivers/Adreno740 log --oneline -1
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
