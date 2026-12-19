@@ -47,6 +47,8 @@
 
 在运行 iOS 27.0.1 的小米 13 上，后置超广角（0.5×）、主摄、长焦和前摄均已实测保存 HEIC 照片。超广角画面相对自然，其他镜头仍有方向或偏色问题，自动对焦尚未完成。
 
+> **2026-12-18 ~ 20 更新（本仓库 main）**：NativeMetal 已接入 CI 并默认启用（修掉 `cameracaptured` 的 CoreImage SIGTRAP 崩溃循环，预览稳定 30fps）；HAL 修正了前摄/长焦朝向、主摄 IMX800 的 RGGB 相位（修红蓝互换）、主摄 + 超广角灰世界自动白平衡。长焦颜色、自动对焦、视频模式仍未解决。详见 [相机进展记录 2026-12-19](docs/camera-progress-2026-12-19.md)。
+
 一次 1080p 录像测试的实测帧率约为 7.7 fps。1080p 和 4K 均未通过 30 或 60 fps 验证。
 
 仓库包含[相机 HAL](camera/FuxiIspCapture.m) 和[传感器驱动](package/FuxiCamSensorProbe.cpp)源码。安装 iPhoneOS SDK 后，可在本设备仓库根目录运行以下命令单独编译 HAL。该命令不会将 HAL 安装到手机上。
