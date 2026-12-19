@@ -186,7 +186,7 @@ static void fuxi_wb_update(void) {
         gWbGain[0] = nominal[s][0]; gWbGain[1] = nominal[s][1]; gWbGain[2] = nominal[s][2];
         gWbSensor = gLiveSensor; gWbMode = gLiveMode;
     }
-    if (s != 0) return;
+    if (s == 1) return;   /* front keeps its nominal gains */
     const uint8_t *src = gLiveRawBuf;
     const uint32_t sw = gLiveW, sh = gLiveH;
     if (!src || sw < 128 || sh < 128) return;
@@ -196,31 +196,38 @@ static void fuxi_wb_update(void) {
             unsigned x = (sw/4 + (uint32_t)((uint64_t)i*sw/2/48)) & ~1u;
             unsigned y = (sh/4 + (uint32_t)((uint64_t)j*sh/2/48)) & ~1u;
             int a = fuxi_raw10_8(src,x,y), c = fuxi_raw10_8(src,x+1,y), d = fuxi_raw10_8(src,x,y+1), e = fuxi_raw10_8(src,x+1,y+1);
-            int b = e, g = (c+d)>>1, r = a;   /* IMX800 wide is RGGB */
+            int b, g, r;
+            if (s == 0) { b = e; g = (c+d)>>1; r = a; }        /* IMX800 RGGB */
+            else if (s == 3) { b = d; g = (a+e)>>1; r = c; }    /* S5K3K1 GRBG */
+            else { b = a; g = (c+d)>>1; r = e; }                /* OV13B10 BGGR */
             if (b >= 250 || g >= 250 || r >= 250) continue;   /* skip clipped samples */
             b -= 16; g -= 16; r -= 16;
             if (b < 0) b = 0; if (g < 0) g = 0; if (r < 0) r = 0;
             sb += (uint64_t)b; sg += (uint64_t)g; sr += (uint64_t)r; ++cnt;
         }
     if (cnt >= 64 && sb > cnt && sg > cnt && sr > cnt) {
-        int kB = (int)(32ull * sg / sb);
-        int kR = (int)(32ull * sg / sr);
+        const int kG = nominal[s][1];
+        int kB = (int)((uint64_t)kG * sg / sb);
+        int kR = (int)((uint64_t)kG * sg / sr);
         if (kB < 8) kB = 8; if (kB > 255) kB = 255;
         if (kR < 8) kR = 8; if (kR > 255) kR = 255;
         gWbGain[0] = (gWbGain[0] * 3 + kB) / 4;
         gWbGain[2] = (gWbGain[2] * 3 + kR) / 4;
-        gWbGain[1] = 32;
+        gWbGain[1] = kG;
     }
 }
 
 static inline FuxiRGB509 fuxi_rgb509(int a,int c,int d,int e) {
-    bool diag=gLiveSensor==3 || (gLiveSensor==2 && gLiveMode==0);
     int b, g, r;
     if (gLiveSensor == 0) {
-        /* IMX800 wide sensor is RGGB (a=R, c/d=G, e=B); the other sensors are BGGR/GBRG. */
+        /* IMX800 wide: RGGB (a=R, c/d=G, e=B); reading it as BGGR swapped R and B. */
         b = e - 16; g = ((c+d)>>1) - 16; r = a - 16;
+    } else if (gLiveSensor == 3) {
+        /* S5K3K1 tele: GRBG (a/e=G, c=R, d=B); the old GBRG read swapped R and B (thermal/yellow). */
+        b = d - 16; g = ((a+e)>>1) - 16; r = c - 16;
     } else {
-        b = (diag?c:a) - 16; g = ((diag?a+e:c+d)>>1) - 16; r = (diag?d:e) - 16;
+        /* OV13B10 ultra / OV32C front: BGGR */
+        b = a - 16; g = ((c+d)>>1) - 16; r = e - 16;
     }
     const int *k=gWbGain;
     return (FuxiRGB509){fuxi_gamma8(b*k[0]/16),fuxi_gamma8(g*k[1]/16),fuxi_gamma8(r*k[2]/16)};
