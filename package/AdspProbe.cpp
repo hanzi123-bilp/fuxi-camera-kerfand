@@ -47,6 +47,8 @@ extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint3
 extern "C" const QcomQrtr *fuxi_qrtr(void);
 extern "C" {volatile int32_t native_adsp_stats[16]; char native_adsp_text[96];}
 
+extern "C" void fuxi_gnss_start(void);
+extern "C" void fuxi_modem_ipcc_id(uint32_t);
 namespace {
 enum Stage {
     StMapped = 1, StSurveyed = 2, StFirmware = 3, StSmp2p = 4, StDoorbells = 5, StLoadState = 6, StRails = 7, StDtb = 8, StLoaded = 9,
@@ -126,6 +128,7 @@ void ipccIrq(void *) {
         const uint32_t id = rd(gIpcc, QCOM_IPCC_RECV_ID);
         if (id == QCOM_IPCC_NONE) break;
         wr(gIpcc, QCOM_IPCC_RECV_CLEAR, id);
+        fuxi_modem_ipcc_id(id);
         if (id == qcom_ipcc_id(QCOM_IPCC_CLIENT_LPASS, QCOM_IPCC_SIGNAL_SMP2P)) bits |= kEvSmp2p;
         else if (id == qcom_ipcc_id(QCOM_IPCC_CLIENT_LPASS, QCOM_IPCC_SIGNAL_GLINK_QMP)) bits |= kEvGlink;
         else if (id == qcom_ipcc_id(QCOM_IPCC_CLIENT_AOP, QCOM_IPCC_SIGNAL_GLINK_QMP)) bits |= kEvAop;
@@ -463,8 +466,23 @@ void serviceGlink() {
     if (gGlink.version_agreed && native_adsp_stats[0] >= StReady && native_adsp_stats[0] < StGlink) stage(StGlink);
     if (up && native_adsp_stats[0] >= StGlink) stage(StChannel);
 }
+static char gQmpReqMsg[128];
+static volatile int gQmpReqState; // 0=idle, 1=queued, 2=sending, 3=done, -1=err
 void service(uint32_t bits) {
-    if (bits & kEvAop) qcom_qmp_step(&gQmp);
+    if (bits & kEvAop) {
+        qcom_qmp_step(&gQmp);
+        int st = __atomic_load_n(&gQmpReqState, __ATOMIC_ACQUIRE);
+        if (st == 1) {
+            if (gQmp.state == QcomQmpOpen && qcom_qmp_send(&gQmp, gQmpReqMsg) == QcomQmpSending) {
+                __atomic_store_n(&gQmpReqState, 2, __ATOMIC_RELEASE);
+            } else {
+                __atomic_store_n(&gQmpReqState, -1, __ATOMIC_RELEASE);
+            }
+        } else if (st == 2) {
+            if (gQmp.state == QcomQmpOpen) __atomic_store_n(&gQmpReqState, 3, __ATOMIC_RELEASE);
+            else if (gQmp.state < 0) __atomic_store_n(&gQmpReqState, -1, __ATOMIC_RELEASE);
+        }
+    }
     if (bits & (kEvSmp2p | kEvGlink)) serviceSmp2p();
     if (bits & (kEvGlink | kEvSend)) {applyClients(); serviceGlink();}
 }
@@ -711,6 +729,7 @@ void adspThread(void *, wait_result_t) {
     stage(StSurveyed);
     if (mode == 3) memProbe("before");
     if (mode < 2 || !start() || !startGlink()) return;
+    fuxi_gnss_start();
     // From here on the thread only answers doorbells and client sends; with nothing pending it sleeps without a deadline, except while
     // a send waits for an intent or FIFO room (then it looks again every second).
     for (;;) {
@@ -720,6 +739,23 @@ void adspThread(void *, wait_result_t) {
     }
 }
 }  // namespace
+
+extern "C" int fuxi_adsp_qmp_send(const char *msg) {
+    if (!gClientLock || !msg || !msg[0] || gQmp.state != QcomQmpOpen) return -60;
+    IOLockLock(gClientLock);
+    strlcpy(gQmpReqMsg, msg, sizeof gQmpReqMsg);
+    __atomic_store_n(&gQmpReqState, 1, __ATOMIC_RELEASE);
+    IOLockUnlock(gClientLock);
+    wake(kEvAop);
+    for (unsigned i = 0; i < 200; ++i) {
+        int st = __atomic_load_n(&gQmpReqState, __ATOMIC_ACQUIRE);
+        if (st == 3) { __atomic_store_n(&gQmpReqState, 0, __ATOMIC_RELEASE); return 0; }
+        if (st < 0) { __atomic_store_n(&gQmpReqState, 0, __ATOMIC_RELEASE); return -61; }
+        IOSleep(10);
+    }
+    __atomic_store_n(&gQmpReqState, 0, __ATOMIC_RELEASE);
+    return -62;
+}
 
 extern "C" ShengAdspChannel *sheng_adsp_channel(const char *name, uint32_t intent_size, uint32_t intent_count, int initiator,
                                                 const ShengAdspClient *client, void *context) {
@@ -761,8 +797,9 @@ extern "C" int sheng_adsp_send(ShengAdspChannel *c, const void *data, uint32_t l
 
 // fuxi: this board has no sheng log reader; the ADSP, router and battery state go to the serial console whenever a value changes
 // (every 500 ms for 3 minutes, then every 10 s; one row every 2 minutes regardless).
-extern "C" {extern volatile int32_t native_qrtr_stats[16]; extern char native_qrtr_text[96];
+extern "C" {extern volatile int32_t native_qrtr_stats[16]; extern char native_qrtr_text[256];
             extern volatile int32_t native_battery_stats[16]; extern volatile int32_t native_battery_raw[10];}
+#include "ShengQrtr.h"
 static void fuxiAdspLog(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "fuxi-adsp-log");
     int32_t last[16] = {}, lastQ[16] = {}, lastB[16] = {}, lastR[10] = {};
@@ -772,6 +809,15 @@ static void fuxiAdspLog(void *, wait_result_t) {
         int32_t a[16], q[16], b[16], r[10];
         for (unsigned i = 0; i < 16; ++i) {a[i] = native_adsp_stats[i]; q[i] = native_qrtr_stats[i]; b[i] = native_battery_stats[i];}
         for (unsigned i = 0; i < 10; ++i) r[i] = native_battery_raw[i];
+        // Only query the local service table. Do not start a positioning session.
+        if (tick<360 && (tick%20==0 || q[9]!=lastQ[9])) {
+            for(uint32_t svc=6; svc<=16; svc+=10) {
+                uint32_t node=0,port=0,instance=0,gen=0;
+                int found=sheng_qrtr_find_service(svc,&node,&port,&instance,&gen);
+                printf("[gnss574] route=adsp svc=%x found=%d node=%u port=%u instance=%x gen=%u count=%d\n",
+                       svc,found,node,port,instance,gen,q[9]);
+            }
+        }
         bool changed = strncmp(lastText, native_adsp_text, sizeof lastText) != 0 || memcmp(lastR, r, sizeof r) != 0;
         for (unsigned i = 0; i < 16; ++i) if ((i != 2 && i != 9 && i != 10 && a[i] != last[i]) || (i > 4 && q[i] != lastQ[i]) ||
                                               (i < 14 && b[i] != lastB[i])) changed = true;
@@ -805,5 +851,5 @@ extern "C" void sheng_adsp_probe(void) {
     if (!gClientLock || kernel_thread_start(adspThread, nullptr, &thread) != KERN_SUCCESS) {fail(StMapped, -7); return;}
     thread_deallocate(thread);
     thread_t logThread = nullptr;
-    if (kernel_thread_start(fuxiAdspLog, nullptr, &logThread) == KERN_SUCCESS) thread_deallocate(logThread);
+    if (false && kernel_thread_start(fuxiAdspLog, nullptr, &logThread) == KERN_SUCCESS) thread_deallocate(logThread);
 }

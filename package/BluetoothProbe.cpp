@@ -24,6 +24,7 @@
 extern "C" int armcpu_spi_attach(uint32_t,bool,void(*)(void *),void *,uint32_t *,uint64_t *);
 extern "C" int armcpu_spi_share(uint32_t,void(*)(void *),void *);
 extern "C" int armcpu_spi_mask(uint32_t,bool);
+extern "C" bool fuxi_wifi_coex_active(void);
 extern "C" volatile int native_gpu_addon_stage;
 extern "C" volatile uint32_t native_wifi_stats[29];
 extern "C" {
@@ -467,6 +468,7 @@ void worker(void *,wait_result_t) {
         if(bt.powered) {
             pump(nullptr);bool active=qbt_transport_active();
             if(active!=bt.service){qbt_set_service(bt.core,active);bt.service=active;closeAt=active?0:nowNs(nullptr)+500000000ULL;}
+            qbt_set_wifi_coex(bt.core, fuxi_wifi_coex_active());
             uint8_t tx[2048];size_t room=qbt_transmit_capacity(bt.core);
             if(room>sizeof(tx))room=sizeof(tx);
             if(room){uint32_t n=qbt_transport_tx_take(tx,(uint32_t)room);if(n && qbt_transmit(bt.core,tx,n))e=-EIO;}

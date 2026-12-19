@@ -227,7 +227,11 @@ __attribute__((noinline)) void native_legacy_gop_mapping_checkpoint(void) { __as
 __attribute__((noinline)) void native_legacy_client_checkpoint(void) { __asm__ volatile("" ::: "memory"); }
 
 extern "C" void fuxi_cpufreq_display_power(bool on);
+extern "C" volatile uint32_t native_legacy_panel_off;
 void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long ordinal) {
+    // Block idle entry before restoring the display. Allow it only after a successful power-down.
+    if (stage == 3 && ordinal != 0) __atomic_store_n(&native_legacy_panel_off, 0u, __ATOMIC_RELEASE);
+    // GopFramebuffer now publishes the final state, including blanked panels.
     native_legacy_pm_stage = stage;
     native_legacy_pm_status = status;
     native_legacy_pm_ordinal = (uint32_t)ordinal;
@@ -710,7 +714,7 @@ static void fuxiDisplayDiagThread(void *, wait_result_t) {
 void native_legacy_display_late_probe(void) {
     {
         thread_t thread = nullptr;
-        if (kernel_thread_start(fuxiDisplayDiagThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
+        if (false && kernel_thread_start(fuxiDisplayDiagThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
     }
     sheng_software_aes_probe();
     sheng_usb_probe();
@@ -834,11 +838,11 @@ void native_legacy_display_late_probe(void) {
                             PE_parse_boot_argn("dpu-scanout", &dpuScanout, sizeof(dpuScanout));
                             if (dpuMode || dpuScanout) {
                                 thread_t dpuDiag = nullptr;
-                                if (kernel_thread_start(fuxiDpuDiagThread, nullptr, &dpuDiag) == KERN_SUCCESS)
+                                if (false && kernel_thread_start(fuxiDpuDiagThread, nullptr, &dpuDiag) == KERN_SUCCESS)
                                     thread_deallocate(dpuDiag);
                             }
                             thread_t stallDiag = nullptr;
-                            if (kernel_thread_start(fuxiStallDiagThread, nullptr, &stallDiag) == KERN_SUCCESS)
+                            if (false && kernel_thread_start(fuxiStallDiagThread, nullptr, &stallDiag) == KERN_SUCCESS)
                                 thread_deallocate(stallDiag);
                         }
                         sheng_thermal_probe();
