@@ -1119,7 +1119,9 @@ def main():
             aad.write(merged, files)
             candidate_addon = merged
             print('old-line userland merged into gpuaddon:', added, 'files')
-        hashes = mod.addon_hashes(candidate_addon, work / 'addon')
+        # old-line BTAudioHALPlugin.driver keeps Apple's signature (host's strict check calls it obsolete)
+        _ul_system_bundles = ('BTAudioHALPlugin.driver',) if (device / 'scripts/oldline-userland-2026-12-17.tar.gz').is_file() else ()
+        hashes = mod.addon_hashes(candidate_addon, work / 'addon', system_bundles=_ul_system_bundles)
         if not hashes:
             raise SystemExit('No verified executable CDHashes extracted from GPU addon')
         candidate_trust = work / 'owner-trust.bundle'
