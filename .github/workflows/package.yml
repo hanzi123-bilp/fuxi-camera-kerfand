@@ -52,6 +52,13 @@ jobs:
         working-directory: UniXNU-fuxi
         run: |
           bash scripts/apply-upstream-patches.sh ../UniXNU
+          # unixnu's package deps syncs clean submodules back to the gitlinks recorded by the UniXNU checkout
+          # (old DarwinBoot 59fcf5d / RamBlock 00a6e5d). The updated darwinboot patch targets DarwinBoot
+          # f4fda813 and the device needs RamBlock 847e7207, so mark both as locally modified (benign README
+          # line) - update_submodules skips submodules that have local changes.
+          for n in DarwinBoot RamBlock; do
+            printf '\n<!-- fuxi CI: keep %s from apply-upstream-patches -->\n' "$n" >> "../UniXNU/drivers/$n/README.md"
+          done
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
