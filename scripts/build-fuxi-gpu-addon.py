@@ -1094,7 +1094,6 @@ def main():
         # (files already produced by this build win).
         ul_tar = device / 'scripts/oldline-userland-2026-12-17.tar.gz'
         if ul_tar.is_file():
-            import importlib.util
             import tarfile
             import shutil
             ul = work / 'oldline-userland'
