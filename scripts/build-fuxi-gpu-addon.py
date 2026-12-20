@@ -1088,6 +1088,38 @@ def main():
                     print('NativeMetal addon dir missing; skipping NM bundle')
             else:
                 print('NativeMetal build failed; continuing without NativeAdrenoMetalNM.bundle')
+        # fuxi mirror: the full userland (audio HAL, bluetooth, wifi-bin + ath12k firmware,
+        # fp-engines, daemons, xpc launchd cache) is not in this repository; it comes from
+        # the old-line gpuaddon of 2026-12-17. Merge those files into the freshly built addon
+        # (files already produced by this build win).
+        ul_tar = device / 'scripts/oldline-userland-2026-12-17.tar.gz'
+        if ul_tar.is_file():
+            import importlib.util
+            import tarfile
+            import shutil
+            ul = work / 'oldline-userland'
+            if ul.exists():
+                shutil.rmtree(ul)
+            ul.mkdir(parents=True)
+            with tarfile.open(ul_tar) as tf:
+                tf.extractall(ul)
+            spec = importlib.util.spec_from_file_location('addon_add_dir', str(unixnu / 'scripts/addon-add-dir.py'))
+            aad = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(aad)
+            files = aad.read(str(candidate_addon))
+            have = {f[0] for f in files}
+            added = 0
+            for x in sorted(y for y in ul.rglob('*') if y.is_file()):
+                name = x.relative_to(ul).as_posix()
+                if name in have:
+                    continue
+                mode = 0o755 if os.access(x, os.X_OK) else 0o644
+                files.append((name, mode, x.read_bytes()))
+                added += 1
+            merged = work / 'gpuaddon-userland.bin'
+            aad.write(merged, files)
+            candidate_addon = merged
+            print('old-line userland merged into gpuaddon:', added, 'files')
         hashes = mod.addon_hashes(candidate_addon, work / 'addon')
         if not hashes:
             raise SystemExit('No verified executable CDHashes extracted from GPU addon')
