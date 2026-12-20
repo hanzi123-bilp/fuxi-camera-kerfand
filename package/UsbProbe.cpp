@@ -23,6 +23,11 @@ static void worker(void *, wait_result_t) {
         native_usb_stats[21] = (uint32_t)loaded;
         if (loaded != kOSReturnSuccess && loaded != kOSKextReturnStartStopError) {native_usb_stats[0] = (uint32_t)-9; thread_terminate(current_thread());}
         // Host mode (AppleUSBXHCI) is omitted on fuxi device-mode prelink.
+        // fuxi 2026-12-21: the 12-17 working Apple USB stack loaded AppleUSBDeviceMux right here.
+        // round620's refactor dropped it; with usb=1 the device then only reached the
+        // RESTORE_MODE interface and usbmux stayed empty (no lockdown).
+        const OSReturn muxLoaded = OSKextLoadKextWithIdentifier("com.apple.driver.AppleUSBDeviceMux");
+        (void)muxLoaded;
         qcom_dwc3_host_load(0);
         void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
         if (!handle) native_usb_stats[0] = (uint32_t)-10;
