@@ -1119,6 +1119,27 @@ def main():
             aad.write(merged, files)
             candidate_addon = merged
             print('old-line userland merged into gpuaddon:', added, 'files')
+        # fuxi mirror: rebuild the CURRENT ShengAudio HAL from the repo source (hal/ShengAudioPlugIn.c,
+        # scripts/build-audio-hal.py) and replace the old-line audio/ShengAudio.driver staged above;
+        # the 12-17 binary goes silent after the first playback ends.
+        aud = work / 'sheng-audio'
+        subprocess.run([sys.executable, str(device / 'scripts/build-audio-hal.py'), str(aud), args.target], cwd=device, check=True)
+        if (aud / 'ShengAudio.driver').is_dir():
+            spec = importlib.util.spec_from_file_location('addon_add_dir_audio', str(unixnu / 'scripts/addon-add-dir.py'))
+            aad2 = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(aad2)
+            files = aad2.read(str(candidate_addon))
+            src_root = aud / 'ShengAudio.driver'
+            for x in sorted(y for y in src_root.rglob('*') if y.is_file()):
+                name = 'audio/ShengAudio.driver/' + x.relative_to(src_root).as_posix()
+                mode = 0o755 if os.access(x, os.X_OK) else 0o644
+                files = [f for f in files if f[0] != name] + [(name, mode, x.read_bytes())]
+            merged2 = work / 'gpuaddon-audio.bin'
+            aad2.write(merged2, files)
+            candidate_addon = merged2
+            print('ShengAudio.driver rebuilt from current HAL source and staged')
+        else:
+            print('ShengAudio.driver build produced no bundle; keeping old-line one')
         # old-line BTAudioHALPlugin.driver keeps Apple's signature (host's strict check calls it obsolete)
         _ul_system_bundles = ('BTAudioHALPlugin.driver',) if (device / 'scripts/oldline-userland-2026-12-17.tar.gz').is_file() else ()
         hashes = mod.addon_hashes(candidate_addon, work / 'addon', system_bundles=_ul_system_bundles)
