@@ -697,7 +697,11 @@ void powerUpAmps() {
 void startOutput() {
     if (gAudio.running) return;
     powerUpAmps();
-    if (!graphs(AR_OP_GRAPH_PREPARE) || !graphs(AR_OP_GRAPH_START)) {powerDownAmps(); return;}
+    const bool dbgPrepare = graphs(AR_OP_GRAPH_PREPARE);
+    const bool dbgStart = dbgPrepare && graphs(AR_OP_GRAPH_START);
+    IOLog("fuxi-audio-dbg: startOutput prepare=%d start=%d t=%llu stage=%d dsp=%d amps=%#x pll=%#x err=%#x io=%#x\n",
+          dbgPrepare, dbgStart, (unsigned long long)nowMs(), native_audio_stats[0], native_audio_stats[1], native_audio_stats[6], native_audio_stats[7], native_audio_stats[8], native_audio_stats[14]);
+    if (!dbgPrepare || !dbgStart) {powerDownAmps(); return;}
     // The DSP plays the first period at once, so it is the period of the timeline that plays now; the ones queued behind it follow in
     // order. (i533 labelled it kLeadFrames later, so every period was taken before the audio server wrote it: gaps, stutter and pops.)
     ShengAudioControl *c = gAudio.ctl;
@@ -711,13 +715,15 @@ void startOutput() {
     while (gAudio.inFlight < kInFlight && submit(gAudio.next)) gAudio.next++;
     __atomic_or_fetch(&c->state, ShengAudioOutputRunning, __ATOMIC_ACQ_REL);
     native_audio_stats[14] = native_audio_stats[14] + 1;
+    IOLog("fuxi-audio-dbg: startOutput running first=%llu next=%llu inFlight=%d\n", (unsigned long long)gAudio.first, (unsigned long long)gAudio.next, gAudio.inFlight);
 }
 
 void stopOutput() {
     if (!gAudio.running) return;
     gAudio.running = false;
-    graphs(AR_OP_GRAPH_STOP);
+    const bool dbgStop = graphs(AR_OP_GRAPH_STOP);
     powerDownAmps();
+    IOLog("fuxi-audio-dbg: stopOutput stop=%d t=%llu io=%#x pll=%#x err=%#x\n", dbgStop, (unsigned long long)nowMs(), native_audio_stats[14], native_audio_stats[7], native_audio_stats[8]);
     if (!gAudio.tone) memset(gAudio.out, 0, kRingFrames * kChannels * 2);
     __atomic_and_fetch(&gAudio.ctl->state, ~ShengAudioOutputRunning, __ATOMIC_ACQ_REL);
     native_audio_stats[14] = native_audio_stats[14] + (1 << 16);
@@ -814,6 +820,7 @@ void serve(uint32_t ms) {
     for (;;) {
         const uint32_t seenReq = __atomic_load_n(&gAudio.reqSeq, __ATOMIC_ACQUIRE);
         const uint32_t want = __atomic_load_n(&gAudio.want, __ATOMIC_ACQUIRE);
+        { static uint32_t dbgWantSeen = 0xffffffffu; if (want != dbgWantSeen) { dbgWantSeen = want; IOLog("fuxi-audio-dbg: want=%#x running=%d capturing=%d t=%llu\n", want, gAudio.running, gAudio.capturing, (unsigned long long)nowMs()); } }
         if (!ms) {
             // The path stays up kKeepMs after the plug-in stops: the amplifiers' power-up would cut the start of the next sound.
             if (want & ShengAudioOutputRunning) {gAudio.stopAsked = 0; if (!gAudio.running) startOutput();}
