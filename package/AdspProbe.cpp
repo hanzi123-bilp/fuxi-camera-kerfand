@@ -851,5 +851,5 @@ extern "C" void sheng_adsp_probe(void) {
     if (!gClientLock || kernel_thread_start(adspThread, nullptr, &thread) != KERN_SUCCESS) {fail(StMapped, -7); return;}
     thread_deallocate(thread);
     thread_t logThread = nullptr;
-    if (false && kernel_thread_start(fuxiAdspLog, nullptr, &logThread) == KERN_SUCCESS) thread_deallocate(logThread);
+    if (kernel_thread_start(fuxiAdspLog, nullptr, &logThread) == KERN_SUCCESS) thread_deallocate(logThread);
 }
