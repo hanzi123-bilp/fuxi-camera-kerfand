@@ -1140,6 +1140,15 @@ def main():
             print('ShengAudio.driver rebuilt from current HAL source and staged')
         else:
             print('ShengAudio.driver build produced no bundle; keeping old-line one')
+        # fuxi mirror: sensor pack (SSCPACK1) built from the phone's stock Android vendor/odm sensor configs
+        # (sns_reg_config ...). Without it the ADSP sns_registry crashes after a while and the audio graph dies.
+        pack_dir = device / 'sensors-pack'
+        if (pack_dir / 'pack.bin').is_file():
+            packed = work / 'gpuaddon-sensors.bin'
+            subprocess.run([sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+                            str(candidate_addon), str(packed), 'sensors', str(pack_dir)], cwd=unixnu, check=True)
+            candidate_addon = packed
+            print('sensor pack staged into gpuaddon: sensors/pack.bin')
         # old-line BTAudioHALPlugin.driver keeps Apple's signature (host's strict check calls it obsolete)
         _ul_system_bundles = ('BTAudioHALPlugin.driver',) if (device / 'scripts/oldline-userland-2026-12-17.tar.gz').is_file() else ()
         hashes = mod.addon_hashes(candidate_addon, work / 'addon', system_bundles=_ul_system_bundles)
