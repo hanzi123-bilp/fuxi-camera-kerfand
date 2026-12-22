@@ -1,7 +1,7 @@
 diff --git a/security/mac_vfs.c b/security/mac_vfs.c
 --- a/security/mac_vfs.c
 +++ b/security/mac_vfs.c
-@@ -1339,6 +1339,25 @@ mac_vnode_check_signature(struct vnode *vp, struct cs_blob *cs_blob,
+@@ -1339,6 +1339,27 @@ mac_vnode_check_signature(struct vnode *vp, struct cs_blob *cs_blob,
  	    cs_flags, signer_type, flags, platform, &fatal_failure_desc, &fatal_failure_desc_len);
  	VFS_KERNEL_DEBUG_END1(43, vp);
  
@@ -11,9 +11,9 @@ diff --git a/security/mac_vfs.c b/security/mac_vfs.c
 +		if (fuxi_path != NULL) {
 +			if (vn_getpath(vp, fuxi_path, &fuxi_plen) == 0 &&
 +			    (strncmp(fuxi_path, "/private/var/containers/Bundle/Application/", 43) == 0 ||
-	+			     strncmp(fuxi_path, "/var/containers/Bundle/Application/", 35) == 0 ||
-	+			     strncmp(fuxi_path, "/var/installd/Library/Caches/com.apple.mobile.installd.staging/", 63) == 0 ||
-	+			     strncmp(fuxi_path, "/private/var/installd/Library/Caches/com.apple.mobile.installd.staging/", 71) == 0)) {
++			     strncmp(fuxi_path, "/var/containers/Bundle/Application/", 35) == 0 ||
++			     strncmp(fuxi_path, "/var/installd/Library/Caches/com.apple.mobile.installd.staging/", 63) == 0 ||
++			     strncmp(fuxi_path, "/private/var/installd/Library/Caches/com.apple.mobile.installd.staging/", 71) == 0)) {
 +				*cs_flags = (*cs_flags | CS_VALID | CS_SIGNED | CS_PLATFORM_BINARY) & ~CS_REQUIRE_LV;
 +				if (signer_type != NULL) {
 +					*signer_type = 0;
