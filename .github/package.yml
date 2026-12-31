@@ -1,0 +1,239 @@
+name: package
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      OS_PROFILE: ios-27.0.1-24A446-v57ap
+      WORK_DIR: UniXNU/out/fuxi/ios-27.0.1-24A446-v57ap/fuxi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Kerfand/UniXNU-fuxi
+          ref: 35a9762e6296476325f66af38d5126fa9656e48c
+          path: device
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: build-config
+          persist-credentials: false
+      - name: apply dedicated partition build settings
+        working-directory: device
+        run: |
+          git apply --check ../build-config/dual.patch
+          git apply ../build-config/dual.patch
+          bash -n scripts/package.sh
+          python3 scripts/stage-cmcapture-v57.py --self-test
+          python3 scripts/prepare-dual-ufs.py
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ae0b6c4f0b57503eeafd2d796ca98abb81c5342a
+          path: UniXNU
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: 13fdbead63070f54d7f0a95dfbbac80874fc1c81
+          path: NativeMetal
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/uefi-fuxi
+          ref: 979056a2c273549ba3bb467cf479e942b99b6055
+          path: uefi-fuxi
+          persist-credentials: false
+          submodules: false
+          clean: false
+
+      - name: select Xcode
+        run: |
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found under /Applications" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: tools
+        run: |
+          if [ "${{ runner.environment }}" != "self-hosted" ]; then
+            brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang erofs-utils
+            LLVM_PREFIX=$(brew --prefix llvm)
+            LLD_PREFIX=$(brew --prefix lld)
+            BISON_PREFIX=$(brew --prefix bison)
+          else
+            LLVM_PREFIX="/usr/local/opt/llvm"
+            LLD_PREFIX="/usr/local/opt/lld"
+            BISON_PREFIX="/usr/local/opt/bison"
+          fi
+          {
+            echo "$HOME/.cargo/bin"
+            echo "$BISON_PREFIX/bin"
+          } >> "$GITHUB_PATH"
+          TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+          done
+          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
+          echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+          echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+
+          RUST_CHANNEL="stable"
+          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
+            PARSED=$(python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
+          print(tc.get('channel', 'stable'))
+          PY
+            )
+            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
+          fi
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          rustup default "$RUST_CHANNEL"
+
+          ok=1
+          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
+                   mformat mcopy ipsw unifdef zstd fsck.erofs; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
+          done
+          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU-sm8550-common
+          ref: 69cbd21c3b1172c7f5263ac5720302331170791c
+          path: UniXNU-sm8550-common
+          persist-credentials: false
+      - name: check dual boot configuration
+        working-directory: device
+        run: |
+          python3 scripts/prepare-dual-ufs.py
+          test -f ../UniXNU-sm8550-common/dts/sm8550.dtsi
+          python3 - <<'PY'
+          import runpy
+          from pathlib import Path
+          checks=runpy.run_path('scripts/pre-push-check.py')
+          for fn in ('check_configs','check_patches','check_scripts','check_dts','check_host_tests'):
+              checks[fn]()
+          checks['check_porting_record'](Path('../UniXNU').resolve())
+          PY
+
+      - name: package
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: '00000001'
+          UNIXNU_DATA_GIB: '72'
+          UNIXNU_IOS_AIR_CACHE: '1'
+          GITHUB_TOKEN: ${{ github.token }}
+          INIT_DATA: 'true'
+          RAM_TARGET: 12gb
+        run: |
+          if [ -d "../$WORK_DIR/tree/build/mesa-tu-ios27" ] && [ ! -f "../$WORK_DIR/tree/build/mesa-tu-ios27.cross" ]; then
+            rm -rf "../$WORK_DIR/tree/build/mesa-tu-ios27"
+          fi
+          rm -rf "../$WORK_DIR/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837"*
+          args=(
+            --os "$OS_PROFILE"
+            --page-size 16k
+            --ram "$RAM_TARGET"
+            --unixnu ../UniXNU
+            --uefi ../uefi-fuxi
+          )
+          if [ "$INIT_DATA" = true ]; then
+            args+=(--init-data)
+          fi
+          test ! -e "../$WORK_DIR/runtime/data.dbr"
+          scripts/package.sh "${args[@]}"
+
+      - name: verify boot image and embedded payload
+        run: |
+          python3 - <<'PY'
+          import os,sys,hashlib,json,struct,tempfile,runpy,subprocess
+          from pathlib import Path
+          if not __debug__: raise SystemExit("Python assertions required")
+          work=Path(os.environ["WORK_DIR"])
+          boot=(work/"boot/boot-12gb.img").read_bytes()
+          data=(work/"runtime/data.dbr").read_bytes()
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          assert boot[:8]==b'ANDROID!' and len(boot)<=201326592
+          size,ramdisk=struct.unpack_from('<II',boot,8)
+          assert ramdisk==0 and struct.unpack_from('<I',boot,40)[0]==4
+          assert len(boot)==4096+size+struct.unpack_from('<I',boot,1580)[0] and size%4096==0
+          assert boot[4152:4156]==b'ARM\x64' and struct.unpack_from('<QQQ',boot,4104)==(0,size,10)
+          fd=boot[8192:8192+0x300000]
+          assert fd[40:44]==b'_FVH' and sha(fd)==json.loads((work/'boot/boot.json').read_text())['selected_fd_sha256']
+          raw=boot[8192+len(fd):4096+size]
+          assert struct.unpack_from('<8sQII',raw)==(b'UNXNFAT1',224*2**20,2**20,224)
+          assert struct.unpack_from('<8sIIQ',data)==(b'DBRDISK1',1,4096,72*2**30)
+          h=Path('device/drivers/ShengUfs/RootLayout.h').read_text()
+          assert 'wanted[] = "unixnu"' in h and "99164203ULL" in h and "124331002ULL" in h
+          payload=json.loads((work/'payload/payload.json').read_text())
+          assert payload['data_ramdisk_sha256']==sha(data)
+          with tempfile.TemporaryDirectory() as tmp:
+              packed=Path(tmp)/'packed'
+              fat=Path(tmp)/'payload.img'
+              packed.write_bytes(raw)
+              runpy.run_path('UniXNU/scripts/unixnu/ramdisk.py')['decode'](packed,fat,'uefi-fuxi',work/'tree')
+              assert sha(fat.read_bytes())==payload['payload_sha256']
+              def extract(name):
+                  dest=Path(tmp)/name
+                  subprocess.run(['mcopy','-i',str(fat),'::/EFI/UniXNU/Payloads/'+name,str(dest)],check=True)
+                  return dest.read_bytes()
+              kernel=extract('kernel.macho')
+              assert sha(kernel)==payload['payload_kernel_sha256']
+              assert b'no unixnu partition' in kernel and b'no userdata partition' not in kernel
+              assert extract('scratch-data.img')==data
+          report=dict(boot=sha(boot),data=sha(data),kernel=sha(kernel),fd=sha(fd),payload=payload['payload_sha256'],source=os.environ['GITHUB_SHA'],ram_gb=12,data_gib=72,hardware_tested=False)
+          print(json.dumps(report))
+          (work/'boot/verification.json').write_text(json.dumps(report,indent=2))
+          (work/'boot/SHA256SUMS').write_text(sha(boot)+'  boot-12gb.img\n'+sha(data)+'  ../runtime/data.dbr\n')
+
+          PY
+
+      - name: images
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-ios-27.0.1-24A446-v57ap-16k-12gb
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ env.WORK_DIR }}/boot/boot-12gb.img
+            ${{ env.WORK_DIR }}/boot/SHA256SUMS
+            ${{ env.WORK_DIR }}/package.manifest.json
+            ${{ env.WORK_DIR }}/runtime/data.dbr
+            ${{ env.WORK_DIR }}/boot/verification.json
+
+      - name: failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-logs-fuxi-${{ github.run_id }}
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            ${{ env.WORK_DIR }}/logs/**
+            ${{ env.WORK_DIR }}/runtime/*.json
+            UniXNU/build/**/build-report.json
