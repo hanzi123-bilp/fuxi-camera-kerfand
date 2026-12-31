@@ -127,6 +127,28 @@ jobs:
           ref: 69cbd21c3b1172c7f5263ac5720302331170791c
           path: UniXNU-sm8550-common
           persist-credentials: false
+      - name: merge pinned Mesa inputs into the device patch directory
+        run: |
+          python3 - <<'PY'
+          import json, shutil
+          from pathlib import Path
+          core, device = Path('UniXNU'), Path('device')
+          manifest = json.loads((core/'scripts/data/adreno-compiler-inputs.json').read_text())
+          patches = manifest['patches']
+          assert len(set(patches)) == len(patches) == 39
+          local = device/'patches/mesa/ir3-fuxi-tight-sy-icache-fastopt.patch'
+          original = local.read_bytes()
+          for name in patches:
+              assert Path(name).parent == Path('patches/mesa') and name.endswith('.patch')
+              src, dst = core/name, device/name
+              assert src.is_file() and not src.is_symlink() and not dst.is_symlink()
+              if not dst.exists():
+                  shutil.copyfile(src, dst)
+              if dst.read_bytes() != src.read_bytes():
+                  raise SystemExit(f'Mesa patch conflict: {name}')
+          assert original and local.read_bytes() == original
+          print(f'Checked {len(patches)} pinned Mesa patches and preserved the fuxi patch')
+          PY
       - name: check dual boot configuration
         working-directory: device
         run: |
