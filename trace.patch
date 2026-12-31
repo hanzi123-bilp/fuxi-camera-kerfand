@@ -1,0 +1,285 @@
+diff --git a/package/BootLog.c b/package/BootLog.c
+index 8f000c62f36ee484c78052a7c833e0c31b040d9d..d059c24df7609665fd5de186bf4ae4c8fe2dfc90 100644
+--- a/package/BootLog.c
++++ b/package/BootLog.c
+@@ -13,2 +13,3 @@
+ #include <string.h>
++#include "FuxiWdtTrace.h"
+ 
+@@ -148,2 +149,49 @@ static uint64_t fuxi_log_ticks(void) {
+ 
++extern void fuxi_wdt_snapshot(struct fx_watch *);
++_Static_assert(sizeof(struct fuxi_ufs_log_hdr) <= FX_OFFSET && FX_OFFSET % 8u == 0u &&
++               FX_OFFSET + sizeof(struct fx_trace) <= FX_CRC && FX_CRC + 4u == kLogBlock,
++               "preserve legacy header layout");
++
++static uint64_t fx_epoch, fx_hz, fx_last_sync, fx_prev_sample;
++static uint32_t fx_header_fail, fx_sync_fail;
++static uint32_t fx_prev_hb, fx_prev_dpu_hb, fx_prev_flips, fx_prev_gpu_fault;
++static int32_t fx_probe = -999, fx_mark = -999, fx_arm = -999;
++
++/* A tag for this build and a clock origin, not a globally unique boot ID.
++ * The checksum covers this block only. A sync is reported by a later header. */
++static void fx_finish_header(const struct fuxi_ufs_log_hdr *h, uint32_t panic_path) {
++    struct fx_trace *d = (struct fx_trace *)(gHdr + FX_OFFSET);
++    memcpy(d->tag, "FXWTRACE", 8);
++    d->version = FX_VERSION;
++    d->length = (uint32_t)sizeof(*d);
++    d->build = FX_BUILD;
++    d->panic = panic_path;
++    d->epoch = fx_epoch;
++    d->hz = fx_hz;
++    d->last_sync = fx_last_sync;
++    d->prev_sample = fx_prev_sample;
++    d->synced = boot_log_rounds;
++    d->errors = h->errors;
++    d->header_fail = fx_header_fail;
++    d->sync_fail = fx_sync_fail;
++    d->prev_hb = fx_prev_hb;
++    d->prev_dpu_hb = fx_prev_dpu_hb;
++    d->prev_flips = fx_prev_flips;
++    d->prev_gpu_fault = fx_prev_gpu_fault;
++    d->probe = fx_probe;
++    d->mark = fx_mark;
++    d->arm = fx_arm;
++    fuxi_wdt_snapshot(&d->watch);
++    d->sample = fuxi_log_ticks();
++    uint32_t crc = ~0u;
++    for (unsigned i = 0; i < FX_CRC; ++i) {
++        crc ^= gHdr[i];
++        for (unsigned k = 0; k < 8u; ++k)
++            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
++    }
++    crc = ~crc;
++    memcpy(gHdr + FX_CRC, &crc, sizeof(crc));
++}
++
++
+ static void fuxi_clean_reboot_thread(void *arg, wait_result_t wr) {
+@@ -163,2 +211,4 @@ static void fuxi_boot_reset_arm(void) {
+     if (__atomic_exchange_n(&gResetArmed, 1, __ATOMIC_ACQ_REL)) return;
++    fx_epoch = fuxi_log_ticks();
++    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(fx_hz));
+     uint32_t autoreset = 0u, inherited = 0u, clean = 1u, panicFastboot = 1u;
+@@ -172,9 +222,9 @@ static void fuxi_boot_reset_arm(void) {
+     if (!autoreset && !inherited && !panicFastboot) return;
+-    if (&boot_reset_probe && boot_reset_probe(gResetProbeText, sizeof(gResetProbeText)) == 0) {
++    if (&boot_reset_probe && (fx_probe = boot_reset_probe(gResetProbeText, sizeof(gResetProbeText))) == 0) {
+         gResetWritable = 1;
+         if ((autoreset || panicFastboot) && &boot_reset_mark_bootloader) {
+-            (void)boot_reset_mark_bootloader(gResetMarkText, sizeof(gResetMarkText));
++            fx_mark = boot_reset_mark_bootloader(gResetMarkText, sizeof(gResetMarkText));
+         }
+         if (&boot_reset_watchdog) {
+-            (void)boot_reset_watchdog(autoreset ? autoreset + 30u : 0u, gResetWdtText, sizeof(gResetWdtText));
++            fx_arm = boot_reset_watchdog(autoreset ? autoreset + 30u : 0u, gResetWdtText, sizeof(gResetWdtText));
+         }
+@@ -321,12 +371,3 @@ static uint32_t boot_log_write_msgbuf(int32_t *out_size, int32_t *out_bufx) {
+ 
+-static void boot_log_flush_round(void) {
+-    if (!boot_log_ensure_buffers()) return;
+-    IOLockLock(gLogLock);
+-    if (!boot_log_try_open()) {
+-        IOLockUnlock(gLogLock);
+-        return;
+-    }
+-    int32_t msg_size = 0, msg_bufx = 0;
+-    const uint32_t msg_bytes = boot_log_write_msgbuf(&msg_size, &msg_bufx);
+-
++static void fx_fill_header(int32_t msg_size, int32_t msg_bufx, uint32_t msg_bytes, uint32_t panic_path) {
+     memset(gHdr, 0, kLogBlock);
+@@ -407,4 +448,25 @@ static void boot_log_flush_round(void) {
+     }
++    fx_finish_header(h, panic_path);
++}
+ 
+-    if (native_ufs_log_write(0u, 1u, gHdr) && native_ufs_log_sync()) {
++static void boot_log_flush_round(void) {
++    if (!boot_log_ensure_buffers()) return;
++    IOLockLock(gLogLock);
++    if (!boot_log_try_open()) {
++        IOLockUnlock(gLogLock);
++        return;
++    }
++    int32_t msg_size = 0, msg_bufx = 0;
++    const uint32_t msg_bytes = boot_log_write_msgbuf(&msg_size, &msg_bufx);
++
++    fx_fill_header(msg_size, msg_bufx, msg_bytes, 0u);
++    const int header_ok = native_ufs_log_write(0u, 1u, gHdr);
++    if (header_ok && native_ufs_log_sync()) {
++        const struct fuxi_ufs_log_hdr *h = (const struct fuxi_ufs_log_hdr *)gHdr;
++        fx_last_sync = fuxi_log_ticks();
++        fx_prev_sample = ((const struct fx_trace *)(gHdr + FX_OFFSET))->sample;
++        fx_prev_hb = h->diag_heartbeat[0];
++        fx_prev_dpu_hb = h->diag_heartbeat[1];
++        fx_prev_flips = h->direct_flips;
++        fx_prev_gpu_fault = h->gpu_fault_diag[0];
+         boot_log_rounds++;
+@@ -416,2 +478,3 @@ static void boot_log_flush_round(void) {
+         boot_log_errors++;
++        if (header_ok) fx_sync_fail++; else fx_header_fail++;
+         printf("[fuxi-boot-log] header/sync failed round=%u errs=%u\n", boot_log_rounds + 1u, boot_log_errors);
+@@ -510,12 +573,3 @@ void boot_log_panic_flush(void) {
+         const uint32_t msg_bytes = boot_log_write_msgbuf(&msg_size, &msg_bufx);
+-        struct fuxi_ufs_log_hdr *h = (struct fuxi_ufs_log_hdr *)gHdr;
+-        h->rounds = boot_log_rounds + 1u;
+-        h->msg_bytes = msg_bytes;
+-        h->msg_size = (uint32_t)msg_size;
+-        h->msg_bufx = (uint32_t)msg_bufx;
+-        h->msg_wraps = gWraps;
+-        if (boot_progress_panic_text[0]) {
+-            memcpy(h->panic_text, boot_progress_panic_text, sizeof(h->panic_text));
+-            h->panic_text[sizeof(h->panic_text) - 1u] = '\0';
+-        }
++        fx_fill_header(msg_size, msg_bufx, msg_bytes, 1u);
+         (void)native_ufs_log_write(0u, 1u, gHdr);
+diff --git a/package/BootReset.c b/package/BootReset.c
+index fb44cb5e236901ca40d8f8751cb4391e57adecef..2fca1a2bdd86650375891e4e2bc286c14c28dfd1 100644
+--- a/package/BootReset.c
++++ b/package/BootReset.c
+@@ -13,2 +13,3 @@
+ #include "BootResetCore.h"
++#include "FuxiWdtTrace.h"
+ 
+@@ -179,2 +180,61 @@ static uint64_t watchdog_ticks(void) {
+ 
++/* Keep each caller independent. Never wait on another CPU, even during panic.
++ * An odd or changing generation marks an untrustworthy in-flight sample.
++ * An overlapping call still reaches firmware and is counted as dropped. */
++static struct fx_call fx_calls[FX_SOURCES];
++static uint32_t fx_gen[FX_SOURCES];
++
++static int32_t fx_ping(unsigned id) {
++    struct fx_call *s = &fx_calls[id];
++    uint32_t seq = __atomic_load_n(&fx_gen[id], __ATOMIC_RELAXED);
++    if ((seq & 1u) || !__atomic_compare_exchange_n(&fx_gen[id], &seq, seq + 1u, 0,
++                                                  __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
++        __atomic_fetch_add(&s->dropped, 1u, __ATOMIC_RELAXED);
++        return (int32_t)smc2(BR_WDT_PING, 0, 0, NULL);
++    }
++    __atomic_fetch_add(&s->calls, 1u, __ATOMIC_RELAXED);
++    __atomic_store_n(&s->start, watchdog_ticks(), __ATOMIC_RELAXED);
++    const int32_t rc = (int32_t)smc2(BR_WDT_PING, 0, 0, NULL);
++    const uint64_t now = watchdog_ticks();
++    __atomic_store_n(&s->end, now, __ATOMIC_RELAXED);
++    __atomic_store_n(&s->last_rc, rc, __ATOMIC_RELAXED);
++    if (rc == 0) {
++        const uint64_t last = __atomic_load_n(&s->last_ok, __ATOMIC_RELAXED);
++        if (last && now > last && now - last > __atomic_load_n(&s->max_gap, __ATOMIC_RELAXED))
++            __atomic_store_n(&s->max_gap, now - last, __ATOMIC_RELAXED);
++        __atomic_store_n(&s->last_ok, now, __ATOMIC_RELAXED);
++    } else {
++        __atomic_fetch_add(&s->failures, 1u, __ATOMIC_RELAXED);
++        __atomic_store_n(&s->last_fail, now, __ATOMIC_RELAXED);
++        __atomic_store_n(&s->fail_rc, rc, __ATOMIC_RELAXED);
++    }
++    __atomic_fetch_add(&s->returns, 1u, __ATOMIC_RELAXED);
++    __atomic_store_n(&fx_gen[id], seq + 2u, __ATOMIC_RELEASE);
++    return rc;
++}
++
++void fuxi_wdt_snapshot(struct fx_watch *out);
++void fuxi_wdt_snapshot(struct fx_watch *out) {
++    out->busy = 0;
++    for (unsigned id = 0; id < FX_SOURCES; id++) {
++        uint32_t before = __atomic_load_n(&fx_gen[id], __ATOMIC_ACQUIRE);
++#define FX_COPY(k) out->source[id].k = __atomic_load_n(&fx_calls[id].k, __ATOMIC_RELAXED)
++        FX_COPY(calls); FX_COPY(returns); FX_COPY(failures); FX_COPY(last_rc);
++        FX_COPY(start); FX_COPY(end); FX_COPY(last_ok); FX_COPY(last_fail);
++        FX_COPY(max_gap); FX_COPY(dropped); FX_COPY(fail_rc);
++#undef FX_COPY
++        __atomic_thread_fence(__ATOMIC_ACQUIRE);
++        if ((before & 1u) || before != __atomic_load_n(&fx_gen[id], __ATOMIC_RELAXED))
++            out->busy |= 1u << id;
++    }
++    out->active = (uint32_t)boot_reset_wdt_active();
++    out->stopped = __atomic_load_n(&wdt_stopped, __ATOMIC_ACQUIRE);
++    out->deadline = wdt_deadline;
++    for (unsigned i = 0; i < 3u; i++) {
++        out->setup[i] = boot_reset_wdt_stats[i];
++        out->sleep[i] = boot_reset_wdt_sleep[i];
++    }
++}
++
++
+ static void wdt_thread(void *arg, wait_result_t wr) {
+@@ -190,3 +250,3 @@ static void wdt_thread(void *arg, wait_result_t wr) {
+            (!wdt_deadline || (watchdog_ticks() - start) / f < wdt_deadline)) {
+-        smc2(BR_WDT_PING, 0, 0, NULL);
++        fx_ping(FX_THREAD);
+         boot_reset_wdt_stats[3] = boot_reset_wdt_stats[3] + 1;
+@@ -202,3 +262,3 @@ void boot_reset_watchdog_ping(void) {
+     }
+-    smc2(BR_WDT_PING, 0, 0, NULL);
++    fx_ping(FX_SLEEP);
+     boot_reset_wdt_stats[3] = boot_reset_wdt_stats[3] + 1;
+@@ -223,3 +283,3 @@ void boot_reset_watchdog_sleep_resume(void) {
+     boot_reset_wdt_sleep[2] = (int32_t)smc2(BR_WDT_CONTROL, BR_WDT_ENABLE, 0, NULL);
+-    smc2(BR_WDT_PING, 0, 0, NULL);
++    fx_ping(FX_RESUME);
+     boot_reset_wdt_sleep[1] = boot_reset_wdt_sleep[1] + 1;
+@@ -238,3 +298,3 @@ int boot_reset_watchdog(uint32_t deadline, char *text, unsigned cap) {
+     if (inherited) {
+-        boot_reset_wdt_stats[1] = (int32_t)smc2(BR_WDT_PING, 0, 0, NULL);
++        boot_reset_wdt_stats[1] = (int32_t)fx_ping(FX_INHERIT);
+     } else {
+@@ -252,3 +312,3 @@ int boot_reset_watchdog(uint32_t deadline, char *text, unsigned cap) {
+     }
+-    smc2(BR_WDT_PING, 0, 0, NULL);
++    fx_ping(FX_INITIAL);
+     wdt_deadline = deadline;
+diff --git a/package/FuxiWdtTrace.h b/package/FuxiWdtTrace.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ba560e1ee9d6c4e5d4c7bcf9bb67c73a8e18724
+--- /dev/null
++++ b/package/FuxiWdtTrace.h
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Numeric observations of existing SMCs only. No additional watchdog calls or I/O.
++#ifndef FUXI_WDT_TRACE_H
++#define FUXI_WDT_TRACE_H
++#include <stdint.h>
++enum { FX_INHERIT, FX_INITIAL, FX_THREAD, FX_SLEEP, FX_RESUME, FX_SOURCES };
++enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 14 };
++struct fx_call {
++    uint32_t calls, returns, failures;
++    int32_t last_rc;
++    uint64_t start, end, last_ok, last_fail, max_gap;
++    uint32_t dropped;
++    int32_t fail_rc;
++};
++struct fx_watch {
++    struct fx_call source[FX_SOURCES];
++    uint32_t busy, active, stopped, deadline;
++    int32_t setup[3], sleep[3];
++};
++struct fx_trace {
++    char tag[8];
++    uint32_t version, length, build, panic;
++    uint64_t epoch, sample, hz, last_sync, prev_sample;
++    uint32_t synced, errors, header_fail, sync_fail;
++    uint32_t prev_hb, prev_dpu_hb, prev_flips, prev_gpu_fault;
++    int32_t probe, mark, arm;
++    uint32_t reserved;
++    struct fx_watch watch;
++};
++_Static_assert(sizeof(struct fx_call) == 64 && sizeof(struct fx_watch) == 360 &&
++               sizeof(struct fx_trace) == 472, "FXWTRACE ABI");
++#endif
+diff --git a/porting.toml b/porting.toml
+index 484505e5c8ff4083abb88603af80643e8bed09c7..9c0f80c916ab4360c08e9bacac417042565d6e80 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -235,9 +235,9 @@ status = "implemented"
+ components = ["QcomDwc3"]
+-paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "scripts/build-debug-ssh.py", "scripts/probe-*", "scripts/audit-*", "scripts/read-*", "scripts/prepare-*", "scripts/*usb*", "scripts/data/**", "package/tests/**", "package/*Tests*", "package/*Diagnostic*", "package/*Probe*", "package/Boot*", "package/fuxi-logdump.m", "package/fuxi-sh.m", "package/linux-log/**", "unixnu.lock"]
++paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "scripts/build-debug-ssh.py", "scripts/probe-*", "scripts/audit-*", "scripts/read-*", "scripts/prepare-*", "scripts/*usb*", "scripts/data/**", "package/tests/**", "package/*Tests*", "package/*Diagnostic*", "package/*Probe*", "package/Boot*", "package/FuxiWdtTrace.h", "package/fuxi-logdump.m", "package/fuxi-sh.m", "package/linux-log/**", "unixnu.lock"]
+ inputs = ["Qualcomm DWC3 USB Device + Host (UniXNU/QcomDwc3), BootWatchdogPolicy, fuxi-logdump, and host ASan+UBSan test suite."]
+ configuration = ["usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
+-procedure = ["Run python3 scripts/pre-push-check.py and inspect build-fuxi-usb-27.py --stage-only output."]
++procedure = ["On log=1, validate the FXWTRACE v1 header CRC and inspect per-caller ping results, prior sync and panic path.", "Run python3 scripts/pre-push-check.py and inspect build-fuxi-usb-27.py --stage-only output."]
+ findings = ["Host-only SPMI model services the current channel synchronously on the third poll. Check read/write counts, error paths and the full no-response timeout.", "Pinned UniXNU/QcomDwc3@61dec8a7 as a submodule, updated build-fuxi-usb-27.py staging anchors (verified pass with --stage-only), and removed legacy COM3 USB debug glue.", "Updated BootWatchdogPolicy.c with full SM8550 built-in switches including log=1, acm_fastsim=1, exec-env=iconservicesagent:CI_ENABLE_MPS=0, ci-mps=0, and vmm-hide=...,backboardd while keeping cameracaptured, CommCenter, locationd, apsd, passd, and identityservicesd active; gated sheng macOS-only switches (armcpu-edge, platform-sleep, thermal-level, board-clock) under XNU_TARGET_OS_OSX after overriding them to 0 resolved the ~27s Apple logo hang on fuxi iOS 27.", "Replaced stub package/BootLog.c with a persistent 1 MiB FXUFSLOG v2 UFS boot logger (native_ufs_log_open/write/sync, IOMallocAligned 64 KiB streaming chunks, IOLock serialization, IOSleep 2s loop, BASEPRI_KERNEL priority, DPU/UBWC/format/AppSync/Wi-Fi telemetry header; verified rounds=49, errs=0 on hardware) and added an immutable early-boot msgbuf snapshot at rel=256 plus direct_flips, transfer_calls, and diag_heartbeat[4] header fields.", "Added startAudioPd() sub-stage diagnostics (native_audio_stats[10]), CpuFreqProbe memBcm TCS 200 ms timeout telemetry, and fuxi-modem/GNSS/xigua periodic status output in LegacyDisplayProbe.cpp.", "Updated AdspProbe.cpp fuxiAdspLog() to print gGlink.unknown_names and per-client GLINK states unconditionally so sensor_process crash text does not mask PMIC_RTR_ADSP_APPS bring-up diagnostics.", "Added pre-push regression guards for PE_builtin_boot_args, no duplicate fuxi-owner-skip-launch-constraints.patch, log=1/acm_fastsim=1/CI_ENABLE_MPS=0/ci-mps=0/no-lc=1/gpu-owned-coherent=1, BootLog.c FXUFSLOG, vmm-hide backboardd, and hw.unixnu_dpu_ubwc_scanout.", "Exported boot_progress_panic_text[2048] in BootLog.c (#37) so xnu-panic-screen.c (-DPANIC_TEXT) captures full panic messages + 24 LR return-address frames into FXUFSLOG v2 along with gpu_dcvs[3] and armcpu_spi_storm[2] (with 200 ms panic-text wakeup poll), added abm-helper + baseband urgent keywords to fuxi-logdump.m (#39), and added root-only hw.unixnu_console_log sysctl in BootDiagExport.c (#41) routing fuxi-logdump.m FXLOG lines into kernel msgbuf (FXUFSLOG) while hashing fuxi-logdump.m in _runtime_fingerprint().", "Removed legacy vm_compressor=2 from BootWatchdogPolicy.c (#43), ensured idempotent /private/var/vm (0755) creation before launchd exec, added weak-imported vm_compressor_mode / memorystatus_freeze_enabled / vm_num_swap_files / memorystatus_frozen_count / memorystatus_thaw_count_since_boot telemetry to BootWatchdogPolicy.c and BootProcessProbe.c [fuxi-mem], and added Memory Freezer regression guards to scripts/pre-push-check.py.", "Verified all 14 package/tests/ ASan+UBSan suites (#50: added fuxi_mm_rails_host plus regression tests in gpu_ifpc_host and gpu_dcvs_policy_host), persisted gpu_ifpc_last_fail[2] and backlight_diag[5] in BootLog.c FXUFSLOG, raised BootProcessProbe.c FUXI_PREV_SLOTS to 2048 with AppStore/amsaccountsd watched, moved absent-hardware com.apple.aonsensed to always_disabled_jobs[], and added vsync-fixed=0/wifi-aspm=1/native-ufs-ah8=15/armcpu-psci-idle=2/armcpu-edge=1 guards to scripts/pre-push-check.py.", "Added pre-push-check.py guards for patches/xnu/fuxi-jetpack-cache-sandbox.patch, jetpackassetd in native_vmm_hide_default, and scripts/stage-camera-firmware.py in board.toml firmware_tools (#51).", "Wired CAMERA_ICP.mbn TZ PIL PAS_ID=0x21 (native_cam_pil_stats[8]) in CameraProbe.cpp and [fuxi-cam-hw] Titan 780 zero-copy telemetry in LegacyDisplayProbe.cpp (#52).", "Added DSI0 max_mdp_wait_us and last_status0 (native_backlight_stats[14..15]) fields to [fuxi-snap-io] in LegacyDisplayProbe.cpp (#54).", "Updated package/tests/fuxi_mm_rails_host.c ASan+UBSan suite to verify display-retained MMCX/MXC (0x3) on 1 -> 0 put, re-plan ON (0x7) on subsequent 0 -> 1 get, and failed-put error/mask preservation (#55).", "Added standalone Dropbear 2025.88 SSH server builder (scripts/build-debug-ssh.py) and built-in interactive/non-interactive diagnostic shell package/fuxi-sh.m (dmesg, logstream via LoggingSupport os_activity_stream, ps, sysctl, ioreg, kill/killall, filesystem builtins, pipes/redirection/chaining, external exec) wired into scripts/build-fuxi-runtime.py (with fingerprint inputs and 16 KiB signing into /usr/libexec/{dropbear,fuxi-sh} + org.unixnu.fuxi.dropbear LaunchDaemon) and cached under device/.cache/dropbear in .github/workflows/package.yml.", "Added package/tests/fuxi_audio_capture_host.c ASan+UBSan suite (wired into scripts/pre-push-check.py) covering 60 ms input latency/safety constants, monotonic token/generation capture slot retirement, AR_OP_READ_DONE bounds/handle/port/status validation, wrap-around drift resync ring zeroing, and INT16_MIN-safe peak calculation.", "Fixed build-debug-ssh.py for iPhoneOS26.5 SDK: added --device-dir so fuxi-sh.m resolves from the device repo rather than UniXNU/out/tree, switched fuxi-sh.m IOKit lookup to runtime dlopen/dlsym (dropping -framework IOKit), and passed -D__IOS_PROHIBITED= for iOS SDK availability headers (#61).", "Fixed fx_t22 Dropbear 5s respawn loop: removed -E from org.unixnu.fuxi.dropbear.plist (compiled out by --disable-syslog, causing 'Invalid option -E' exit(1)), moved auto-generated hostkeys to writable /private/var/db/dropbear/ (dropping -r on read-only /private/var/ngpu), added /private/var/tmp/dropbear.log, and verified live local hostkey generation + SSH handshake (#62).", "Linked ShengAudioReach.c and ShengGpr.c into fuxi_audio_capture_host in scripts/pre-push-check.py with an end-to-end AR_OP_READ_DONE timestamp_lsw regression test (#63).", "Fixed fuxi-sh logstream orphaned 100% CPU7 spin on SSH disconnect (#66): added SIGHUP handling with atomic stop/signal flags, poll(STDOUT_FILENO, POLLHUP|POLLERR) closure detection gated to FIFO/socket/TTY, orphan reparent detection (ppid==1 for non-regular stdout), stream-level error stop, ARC-owned NSData filter copies, optional -t/--timeout seconds flag, mach_timebase_info CPU_MS conversion in ps (fixing ~41.7x under-reporting at 24 MHz), and ferror(stdout) checks across looping builtins.", "Updated scripts/pre-push-check.py to replace the local fuxi-swapin-io-priority.patch presence assertion with duplicate guards for all 8 generic XNU 12377.121.6 patches upstreamed in UniXNU/UniXNU#435 (4a9aab78).", "Added com.apple.centaurid (hardware-absent MagSafe/Centauri NFC) to always_disabled_jobs[] and gpu-dcvs-boost-ms=100 gpu-dcvs-hid-boost=1 to PE_builtin_boot_args[] in BootWatchdogPolicy.c (preserving lite=0 and keeping vmm-hide= unset so native_vmm_hide_default[] retains all 47 iOS 27 processes), exported Apple-ABI kern.monotonicclock_usecs (8B/16B), kern.monotonicclock_rate_usecs, and kern.monotoniclock_offset_usecs in BootDiagExport.c, added AdapterPowerTier host tests in battery_snapshot_host.c and fuxi_hid_thermal_host.c ASan+UBSan suite, and added regression guards in scripts/pre-push-check.py.", "Fixed all 3 second-pass-audited kern.monotonic* sysctl bugs in BootDiagExport.c (verified 1:1 against stock AppleDialogSPMIPMURTC OIDs 0x4914140..0x4914238 and XNU sysctl_root/clock_initialize_calendar): added CTLFLAG_KERN (0x01000000) to all 4 kern.monotonic* OIDs so _kernel_sysctlbyname sets _has_monotonic_clock=1, added 4-byte IU kern.monotonicclock for locationd, and made kern.monotoniclock_offset_usecs CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_KERN with atomic int64_t read-then-write semantics for timed; tightened scripts/pre-push-check.py OID flag guards.", "Added sheng_battmgr_adapter_nominal_mv and sheng_battmgr_should_notify_status ASan+UBSan regression tests in package/tests/battery_snapshot_host.c and storm-guard symbol checks in scripts/pre-push-check.py (#76).", "Defaulted BootWatchdogPolicy.c PE_builtin_boot_args[] to vsync-fixed=1 (moving gop-timed-present=1 to XNU_TARGET_OS_OSX), updated scripts/pre-push-check.py to enforce vsync-fixed=1 and forbid vsync-fixed=0, and added refcounted GMU_OOB_GPU_SET ASan+UBSan tests to package/tests/gpu_ifpc_host.c.", "Cleaned up unused ifpcKeepaliveAcquire/ifpcKeepaliveRelease helpers in package/GpuPowerProbe.cpp and added a lockless oob_refcount == 0 guard in fuxiGpuOobRelease() (#80).", "Added paired OOB refcount active 0->1 regression test in package/tests/gpu_ifpc_host.c and updated GpuPowerProbe.cpp ringRead()/fuxiGpuOobAcquire().", "Added fuxi-cmcapture-v57-overlay.patch series guard and scripts/stage-cmcapture-v57.py --self-test unit gate to scripts/pre-push-check.py.", "Added root-only hw.unixnu_reboot_bootloader sysctl in package/BootDiagExport.c (1=boot_reset_bootloader SDAM48=0x02 + PSCI SYSTEM_RESET into fastboot, 2=boot_reset_mark_bootloader mark only) plus sysctl -w, reboot-fastboot, openapp <bundleID> (FrontBoardServices / LSApplicationWorkspace), and sleep builtins in package/fuxi-sh.m with FrontBoard/SpringBoard/BackBoard/CoreServices launch entitlements in scripts/build-debug-ssh.py.", "Upgraded package/fuxi-sh.m openapp with FBSOpenApplicationOptionKeyUnlockDevice (dlsym with __UnlockDevice fallback, --no-unlock opt-out) and error domain/code reporting, and added a linear BGRA IOSurface CARenderServerRenderDisplay screenshot [path|-] builtin (PPM P6) after SpringBoard trusted fuxi-sh on first live test.", "Updated package/fuxi-sh.m screenshot builtin to resolve real kIOSurface* CFStringRef keys via dlsym with kIOSurfaceIsGlobal/minimal-dict creation fallbacks and symbol diagnostics after IOSurfaceCreate(1080x2400) returned NULL on live hardware.", "Added com.apple.private.security.no-sandbox, com.apple.QuartzCore.global-capture, and com.apple.QuartzCore.displayable-context entitlements to fuxi-sh in scripts/build-debug-ssh.py after live logstream captured System Policy deny(1) iokit-open-user-client IOSurfaceRootUserClient.", "Added com.apple.security.iokit-user-client-class=['IOSurfaceRootUserClient'] and com.apple.private.allow-iosurface=True entitlements to fuxi-sh in scripts/build-debug-ssh.py to satisfy iOS 27 System Policy IOSurfaceRootUserClient checks for CARenderServerRenderDisplay screenshots."]
+ completion = ["Run script checks, the DTS build, host tests and the porting record check against the pinned inputs."]
+-limits = ["USB device/host runtime interoperability requires live hardware validation.", "Upstream repository hygiene flags two references in documentation and the companion tool. No device tests have run for this variant."]
++limits = ["A saved sample predates reset. A zero firmware return does not measure actual watchdog expiry. Validate on hardware.", "USB device/host runtime interoperability requires live hardware validation.", "Upstream repository hygiene flags two references in documentation and the companion tool. No device tests have run for this variant."]
+ next_action = ["Confirm Finder/lockdownd USB pairing and OTG host enumeration on Xiaomi 13."]
