@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   package:
     runs-on: macos-26
@@ -163,6 +164,26 @@ jobs:
           checks['check_porting_record'](Path('../UniXNU').resolve())
           PY
 
+      - name: obtain pristine installation seed from the previous verified build
+        uses: actions/download-artifact@v4
+        with:
+          name: images-ios-27.0.1-24A446-v57ap-16k-12gb
+          run-id: 52885906708
+          github-token: ${{ github.token }}
+          path: previous-build
+      - name: verify and stage the unchanged 72 GiB Data seed only
+        run: |
+          python3 - <<'PY'
+          import os, hashlib
+          from pathlib import Path
+          data = Path("previous-build/runtime/data.dbr").read_bytes()
+          if hashlib.sha256(data).hexdigest() != "84ca32cc293618cad31ebe367449251dff1e1a76b141e6ebc714d3ae2aa88bf4":
+              raise SystemExit("Unexpected Data seed")
+          path = Path(os.environ["WORK_DIR"]) / "runtime/data.dbr"
+          path.parent.mkdir(parents=True, exist_ok=True)
+          with path.open("xb") as target:
+              target.write(data)
+          PY
       - name: package
         working-directory: device
         env:
@@ -170,7 +191,6 @@ jobs:
           UNIXNU_DATA_GIB: '72'
           UNIXNU_IOS_AIR_CACHE: '1'
           GITHUB_TOKEN: ${{ github.token }}
-          INIT_DATA: 'true'
           RAM_TARGET: 12gb
         run: |
           if [ -d "../$WORK_DIR/tree/build/mesa-tu-ios27" ] && [ ! -f "../$WORK_DIR/tree/build/mesa-tu-ios27.cross" ]; then
@@ -184,10 +204,7 @@ jobs:
             --unixnu ../UniXNU
             --uefi ../uefi-fuxi
           )
-          if [ "$INIT_DATA" = true ]; then
-            args+=(--init-data)
-          fi
-          test ! -e "../$WORK_DIR/runtime/data.dbr"
+          test -s "../$WORK_DIR/runtime/data.dbr"
           scripts/package.sh "${args[@]}"
 
       - name: verify boot image and embedded payload
@@ -211,9 +228,9 @@ jobs:
           assert struct.unpack_from('<8sQII',raw)==(b'UNXNFAT1',224*2**20,2**20,224)
           assert struct.unpack_from('<8sIIQ',data)==(b'DBRDISK1',1,4096,72*2**30)
           h=Path('device/drivers/ShengUfs/RootLayout.h').read_text()
-          assert 'wanted[] = "unixnu"' in h and "99164203ULL" in h and "124331002ULL" in h
+          assert 'wanted[] = "unixnu"' in h and "36700159ULL" in h and "84519867ULL" in h and "fuxi GPT mirror" in h
           payload=json.loads((work/'payload/payload.json').read_text())
-          assert payload['data_ramdisk_sha256']==sha(data)
+          assert payload['data_ramdisk_sha256']==sha(data)=='84ca32cc293618cad31ebe367449251dff1e1a76b141e6ebc714d3ae2aa88bf4'
           with tempfile.TemporaryDirectory() as tmp:
               packed=Path(tmp)/'packed'
               fat=Path(tmp)/'payload.img'
@@ -226,9 +243,10 @@ jobs:
                   return dest.read_bytes()
               kernel=extract('kernel.macho')
               assert sha(kernel)==payload['payload_kernel_sha256']
-              assert b'no unixnu partition' in kernel and b'no userdata partition' not in kernel
+              assert b'no unixnu partition (fuxi 140 GiB)' in kernel and b'no userdata partition' not in kernel
+              assert b'fuxi GPT mirror' in kernel and b'fuxi userdata boundary' in kernel
               assert extract('scratch-data.img')==data
-          report=dict(boot=sha(boot),data=sha(data),kernel=sha(kernel),fd=sha(fd),payload=payload['payload_sha256'],source=os.environ['GITHUB_SHA'],ram_gb=12,data_gib=72,hardware_tested=False)
+          report=dict(boot=sha(boot),data=sha(data),kernel=sha(kernel),fd=sha(fd),payload=payload['payload_sha256'],source=os.environ['GITHUB_SHA'],ram_gb=12,data_gib=72,hardware_tested=False,unixnu_blocks=36700159,userdata_blocks=84519867,check_backup_gpt=True)
           print(json.dumps(report))
           (work/'boot/verification.json').write_text(json.dumps(report,indent=2))
           (work/'boot/SHA256SUMS').write_text(sha(boot)+'  boot-12gb.img\n'+sha(data)+'  ../runtime/data.dbr\n')

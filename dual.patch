@@ -1,8 +1,8 @@
 diff --git a/board.toml b/board.toml
-index 42183aa..284e058 100644
+index 42183aa..36904ac 100644
 --- a/board.toml
 +++ b/board.toml
-@@ -14,10 +14,9 @@ kit = "fuxi"
+@@ -14,10 +14,10 @@ kit = "fuxi"
  page_size = 16384
  
  [userdata]
@@ -10,13 +10,14 @@ index 42183aa..284e058 100644
 -# via upstream UniXNU/ShengUfs.
 -first_lba = 3110976
 -last_lba = 62165000
-+# Dedicated 96 GiB unixnu partition only. Android userdata is off limits.
-+first_lba = 99164203
-+last_lba = 124331002
++# Capacity only, relative to the start of the 140 GiB (minus 4 KiB) unixnu partition.
++# Never use these offsets for disk I/O. Both live GPTs determine the actual LUN 0 location.
++first_lba = 0
++last_lba = 36700158
  lba_bytes = 4096
  
  [components]
-@@ -261,7 +260,7 @@ tool = "scripts/build-fuxi-runtime.py"
+@@ -261,7 +261,7 @@ tool = "scripts/build-fuxi-runtime.py"
  target = "ios27"
  build = "24A446"
  gpu_backend = "native"
@@ -223,7 +224,7 @@ index 9c330d1..ef56122 100644
      return 0;
  }
 diff --git a/porting.toml b/porting.toml
-index b0737a1..f5b9783 100644
+index b0737a1..484505e 100644
 --- a/porting.toml
 +++ b/porting.toml
 @@ -12,17 +12,17 @@ status = "implemented"
@@ -259,10 +260,10 @@ index b0737a1..f5b9783 100644
 -completion = ["Verified OS/SystemOS root mount and persistent 195 GiB Data volume resume cleanly across reboots with OOBE skipped."]
 -limits = ["Flashing userdata-root-sparse.img replaces Android userdata on LUN 0 unless dual-boot partitioned."]
 -next_action = ["Confirm first-boot OOBE skip and persistent Data resume on 12+256GB hardware."]
-+inputs = ["SM8550 UFSHC (0x1d84000) LUN 0 unixnu partition on 12+512GB Xiaomi 13 (LBA 99164203..124331002, 4096 B/LBA)."]
++inputs = ["SM8550 UFSHC (0x1d84000) LUN 0 unixnu partition on 12+512GB Xiaomi 13 (36700159 blocks of 4096 bytes, location resolved from both GPTs)."]
 +configuration = ["drivers/ShengUfs pinned to UniXNU/ShengUfs@f47a6ec3; native-source-storage=1, native-ufs-root=1, data-persist=2, owner-staged-apps=1, owner-dataprotect=1; 72 GiB persistent APFS Data with skip_setup=true."]
 +procedure = ["Validate the four existing 24A446 OS and hash-table entries against the profile for LUN 0 unixnu and packed 72 GiB --skip-setup data.dbr seed."]
-+findings = ["Apply scripts/prepare-dual-ufs.py before compiling. Require the exact GPT geometry and authenticated V57AP profile. Recognize legacy reversed window names by profile hashes.", "Restricted ShengUfs to the independent unixnu GPT entry and enabled OOBE-skipping 72 GiB persistent APFS Data.", "Seeded /private/var/vm (mode 0755) in scripts/prepare-fuxi-data-seed.py (#43) and added idempotent boot-time mkdir in BootWatchdogPolicy.c so both fresh and existing persistent data-persist=2 volumes support /private/var/vm/swapfileN for iOS 27 Memory Freezer.", "Pre-created standard iOS mobile/system container root directories (containers/Data/InternalDaemon, mobile/Containers/{Data/Application,Data/InternalDaemon,Data/PluginKitPlugin,Shared/AppGroup,Temp}) in scripts/prepare-fuxi-data-seed.py (#51)."]
++findings = ["Apply scripts/prepare-dual-ufs.py before compiling. Use relative image capacity for packaging only. Require matching primary and backup LUN 0 GPTs, distinct unixnu and userdata, exact partition sizes and a V57AP profile. Recognize legacy reversed window names by profile hashes.", "Restricted ShengUfs to the independent unixnu GPT entry and enabled OOBE-skipping 72 GiB persistent APFS Data.", "Seeded /private/var/vm (mode 0755) in scripts/prepare-fuxi-data-seed.py (#43) and added idempotent boot-time mkdir in BootWatchdogPolicy.c so both fresh and existing persistent data-persist=2 volumes support /private/var/vm/swapfileN for iOS 27 Memory Freezer.", "Pre-created standard iOS mobile/system container root directories (containers/Data/InternalDaemon, mobile/Containers/{Data/Application,Data/InternalDaemon,Data/PluginKitPlugin,Shared/AppGroup,Temp}) in scripts/prepare-fuxi-data-seed.py (#51)."]
 +completion = ["The host parser accepts the target geometry and legacy 24A446 manifest. Check the live GPT, root mount and Data persistence on the target phone before claiming hardware support."]
 +limits = ["The only supported target is unixnu. Never write to Android userdata."]
 +next_action = ["Confirm first-boot OOBE skip and persistent Data resume on 12+512GB hardware."]
@@ -271,7 +272,7 @@ index b0737a1..f5b9783 100644
  kind = "source"
  reference = "board.toml"
 -result = "LUN 0 userdata geometry (3110976..62165000) and upstream ShengUfs wired."
-+result = "LUN 0 unixnu geometry (99164203..124331002) and upstream ShengUfs wired."
++result = "LUN 0 unixnu geometry (36700159 logical blocks) and upstream ShengUfs wired."
  
  [[area]]
  id = "display"
@@ -309,7 +310,7 @@ index b0737a1..f5b9783 100644
  procedure = ["Run scripts/package.sh --os ios-27.0.1-24A446-v57ap --uefi ../uefi-fuxi --edk2 ../uefi-fuxi/Mu_Basecore."]
 -findings = ["Replaced ad-hoc Apple ID/HAL packaging scripts with unified scripts/build-fuxi-runtime.py powered by UniXNU/NativeMetal, UniXNU/AppleAuthStore (including kernel FairPlayPager), and UniXNU/QcomSdx70Baseband QcomCellularAgent.", "Verified all 126 XNU patches across arch (90), soc (2), os (5), and device (29) layers apply cleanly via git apply onto xnu-12377.121.6 with zero conflicts or duplicates.", "Added input-fingerprint runtime bundle caching (runtime-cache.json) to scripts/build-fuxi-runtime.py and verified first real Xiaomi 13 hardware boot reaches XNU 16 KiB hand-off (TGran16=1, usable 0x272CFC000, pages=0x9c174) using BootShim/InPlace.S (scripts/repack-fuxi-inplace-boot.py, append_dtb=false).", "Excluded !com.apple.iokit.IOAccessoryManager and !com.apple.iokit.IOSerialFamily in profile.toml (matching sheng exclusion pattern) and removed their 6 baseline entries from prelink-regression.json after hardware boot hit IOSerialBSDClient unmapped stub 0xfffffff00a2b6c48.", "Wired PE_builtin_boot_args fallback in pexpert/gen/bootargs.c and read-only hw.unixnu_dpu_ubwc_scanout allowlist in kern_newsysctl.c (fuxi-ios27-bringup.patch), removed duplicate fuxi-owner-skip-launch-constraints.patch (already provided by UniXNU zzyc-owner-skip-launch-constraints.patch), and gated AppSync SpringBoard overlay behind appsync-sb=1 (default 0) in fuxi-appsync-runtime.patch while keeping installd/helper/dylib active.", "Removed the one-shot /private/var/ngpu/ls-store-v3 marker skip in fuxi-staged-apps-union.patch (#5) so com.apple.LaunchServices-* is cleanly rebuilt on every boot (matching UniXNU-sheng 506711b; ls-keep=1 opt-out), permanently fixing Boot #2+ staged app loss without recreating Data.", "Pinned UniXNU/AppleAuthStore@63e655a (#1: RW_FPDEC_BACKEND_AUTO, disabled.plist-aware fairplayd XPC interpose, Music/MobileStore/Podcasts/atc/videosubscriptionsd/askpermissiond/Passwords roles) and UniXNU/AppleKeyStoreState@2051df3 (#12: iOS 27 selectors 105 & 57), consolidated the 768 B vmm-hide default directly in fuxi-vmm-present-proc-filter.patch, re-enabled nearbyd/backupd/searchpartyd/maild/financed, and set /product/udid-version=2 (#7).", "Added board XNU patch patches/xnu/fuxi-rootvnode-union-refcount.patch (#42) to take a balanced vnode_ref(original_os_root) under vnode_getwithref()/vnode_put() immediately before union-mounting V57SystemCryptex over '/', fixing the reboot_kernel() -> vfs_unmountall() -> apfs_vfsop_unmount() vnode_rele_ext negative-usecount panic captured in fx_t10/fx_t11.", "Added board XNU patch patches/xnu/fuxi-swapin-io-priority.patch (#43, verified zero-fuzz/zero-offset on xnu-12377.121.6) granting transient THROTTLE_LEVEL_TIER0 I/O priority to demand c_seg_swapin() Freezer thaw reads on native UFS and exporting vm.swapin_iotier_boost / vm.swapin_iotier_grants unconditionally on iOS.", "Bumped drivers/AppleAuthStore to b3d40055 (#51 / AppleAuthStore#5: AppStore 0x8BADF00D main-thread fix, genuine JWT media token validation, AMSMescalFairPlay stub/8099 guard, deferred dyld4 swizzling, Seatbelt EPERM Anisette URL fallback, os_log, and Fake-IP DNS), added patches/xnu/fuxi-jetpack-cache-sandbox.patch granting Apple-signed JetEngine/Store platform binaries strictly read-only VFS/mmap access to jetpackassetd's InternalDaemon Library/Caches/JetPackCache subtree under stock iOS 27 Sandbox.kext (fixing AppStore/Music reopen blank white screen across both fresh and persistent Data volumes), expanded fuxi-vmm-present-proc-filter.patch with jetpackassetd/amsengagementd/accountsd/promotedcontentd/adprivacyd/appstorecomponentsd/clipserviced, and added managedappdistributiond/CategoriesService/SeymourMetricsService/clipserviced/appstorecomponentsd/AppStoreWidgetsExtension/ProductPageExtension + verified AMFI CSIDs to fuxi-apple-auth-store-inject.patch.", "Wired scripts/build-debug-ssh.py Step 4b into scripts/build-fuxi-runtime.py to stage 16 KiB-signed /usr/libexec/dropbear, /usr/libexec/fuxi-sh, optional UNIXNU_SSH_PUBKEY authorized_keys, and org.unixnu.fuxi.dropbear LaunchDaemon into the unified NGPUADD2 addon and owner-trust.bundle with runtime fingerprint tracking (#57).", "Bumped drivers/AppleAuthStore to 6173cf9 (#60 / AppleAuthStore#6: fix AppStore main-thread self-IPC deadlock in hook_fp_xpc_create_mach via dedicated background queue).", "Passed --device-dir to build-debug-ssh.py from build-fuxi-runtime.py so staged tree builds locate device/package/fuxi-sh.m (#61).", "Added board XNU patch patches/xnu/fuxi-kqueue-wl-discover-only.patch supporting Darwin 26 (iOS 27.0.1) EVFILT_WORKLOOP NOTE_WL_DISCOVER_ONLY (fflags bit 9, 0x200 / 0x388) discover-only workloop owner probes in bsd/kern/kern_event.c, fixing premature NOTE_WL_SYNC_WAIT wakeups and leaked NOTE_WL_SYNC_WAKE knotes that caused locationd EXC_ARM_PAC_FAIL, EOWNERDEAD, ENOENT, and trap=-61 livelocks cascading into AppStore and cameracaptured hangs.", "Bumped drivers/AppleAuthStore to 0331a48 (AppleAuthStore#7: tear down anonymous NSXPCListener cleanly on a private dead queue).", "Upstreamed 8 generic zero-conflict XNU 12377.121.6 patches (kqueue-wl-discover-only, jetsam-thread-wake-guard, prelinked-corecrypto-start, rootvnode-union-refcount, host-vm-stats-count-ratelimit, memwired-booter-size-accounting, swapin-io-priority, shared-region-size) into UniXNU/UniXNU#435 (4a9aab78) under profiles/arch/arm64e/patches/xnu/series and removed duplicates from patches/xnu/ (28 device patches remain), with duplicate guards added in scripts/pre-push-check.py.", "Added build-time V57AP CMCapture hardware-capability overlay staging (scripts/stage-cmcapture-v57.py wired into scripts/build-fuxi-runtime.py Step 7b + fingerprint) and read-only bindfs union mount patches/xnu/fuxi-cmcapture-v57-overlay.patch (29 device patches) over /System/Library/PrivateFrameworks/CMCapture.framework/V57 when cam >= 1.", "Refactored scripts/build-fuxi-runtime.py to attach request[os_image] once via a shared os_mount across steps 1..7b with 5x retry/backoff on transient hdiutil attach busy errors."]
 -completion = ["Single NGPUADD2 addon, 16K owner trust cache, 195 GiB OOBE-skipped Data seed, payload.img, kernel.macho, and flashable 51.98 MiB boot-12gb.img built and verified green in CI run 51335587900."]
-+findings = ["Use an isolated 72 GiB fresh install seed and a verified local root image. No root image upload.", "Replaced ad-hoc Apple ID/HAL packaging scripts with unified scripts/build-fuxi-runtime.py powered by UniXNU/NativeMetal, UniXNU/AppleAuthStore (including kernel FairPlayPager), and UniXNU/QcomSdx70Baseband QcomCellularAgent.", "Verified all 126 XNU patches across arch (90), soc (2), os (5), and device (29) layers apply cleanly via git apply onto xnu-12377.121.6 with zero conflicts or duplicates.", "Added input-fingerprint runtime bundle caching (runtime-cache.json) to scripts/build-fuxi-runtime.py and verified first real Xiaomi 13 hardware boot reaches XNU 16 KiB hand-off (TGran16=1, usable 0x272CFC000, pages=0x9c174) using BootShim/InPlace.S (scripts/repack-fuxi-inplace-boot.py, append_dtb=false).", "Excluded !com.apple.iokit.IOAccessoryManager and !com.apple.iokit.IOSerialFamily in profile.toml (matching sheng exclusion pattern) and removed their 6 baseline entries from prelink-regression.json after hardware boot hit IOSerialBSDClient unmapped stub 0xfffffff00a2b6c48.", "Wired PE_builtin_boot_args fallback in pexpert/gen/bootargs.c and read-only hw.unixnu_dpu_ubwc_scanout allowlist in kern_newsysctl.c (fuxi-ios27-bringup.patch), removed duplicate fuxi-owner-skip-launch-constraints.patch (already provided by UniXNU zzyc-owner-skip-launch-constraints.patch), and gated AppSync SpringBoard overlay behind appsync-sb=1 (default 0) in fuxi-appsync-runtime.patch while keeping installd/helper/dylib active.", "Removed the one-shot /private/var/ngpu/ls-store-v3 marker skip in fuxi-staged-apps-union.patch (#5) so com.apple.LaunchServices-* is cleanly rebuilt on every boot (matching UniXNU-sheng 506711b; ls-keep=1 opt-out), permanently fixing Boot #2+ staged app loss without recreating Data.", "Pinned UniXNU/AppleAuthStore@63e655a (#1: RW_FPDEC_BACKEND_AUTO, disabled.plist-aware fairplayd XPC interpose, Music/MobileStore/Podcasts/atc/videosubscriptionsd/askpermissiond/Passwords roles) and UniXNU/AppleKeyStoreState@2051df3 (#12: iOS 27 selectors 105 & 57), consolidated the 768 B vmm-hide default directly in fuxi-vmm-present-proc-filter.patch, re-enabled nearbyd/backupd/searchpartyd/maild/financed, and set /product/udid-version=2 (#7).", "Added board XNU patch patches/xnu/fuxi-rootvnode-union-refcount.patch (#42) to take a balanced vnode_ref(original_os_root) under vnode_getwithref()/vnode_put() immediately before union-mounting V57SystemCryptex over '/', fixing the reboot_kernel() -> vfs_unmountall() -> apfs_vfsop_unmount() vnode_rele_ext negative-usecount panic captured in fx_t10/fx_t11.", "Added board XNU patch patches/xnu/fuxi-swapin-io-priority.patch (#43, verified zero-fuzz/zero-offset on xnu-12377.121.6) granting transient THROTTLE_LEVEL_TIER0 I/O priority to demand c_seg_swapin() Freezer thaw reads on native UFS and exporting vm.swapin_iotier_boost / vm.swapin_iotier_grants unconditionally on iOS.", "Bumped drivers/AppleAuthStore to b3d40055 (#51 / AppleAuthStore#5: AppStore 0x8BADF00D main-thread fix, genuine JWT media token validation, AMSMescalFairPlay stub/8099 guard, deferred dyld4 swizzling, Seatbelt EPERM Anisette URL fallback, os_log, and Fake-IP DNS), added patches/xnu/fuxi-jetpack-cache-sandbox.patch granting Apple-signed JetEngine/Store platform binaries strictly read-only VFS/mmap access to jetpackassetd's InternalDaemon Library/Caches/JetPackCache subtree under stock iOS 27 Sandbox.kext (fixing AppStore/Music reopen blank white screen across both fresh and persistent Data volumes), expanded fuxi-vmm-present-proc-filter.patch with jetpackassetd/amsengagementd/accountsd/promotedcontentd/adprivacyd/appstorecomponentsd/clipserviced, and added managedappdistributiond/CategoriesService/SeymourMetricsService/clipserviced/appstorecomponentsd/AppStoreWidgetsExtension/ProductPageExtension + verified AMFI CSIDs to fuxi-apple-auth-store-inject.patch.", "Wired scripts/build-debug-ssh.py Step 4b into scripts/build-fuxi-runtime.py to stage 16 KiB-signed /usr/libexec/dropbear, /usr/libexec/fuxi-sh, optional UNIXNU_SSH_PUBKEY authorized_keys, and org.unixnu.fuxi.dropbear LaunchDaemon into the unified NGPUADD2 addon and owner-trust.bundle with runtime fingerprint tracking (#57).", "Bumped drivers/AppleAuthStore to 6173cf9 (#60 / AppleAuthStore#6: fix AppStore main-thread self-IPC deadlock in hook_fp_xpc_create_mach via dedicated background queue).", "Passed --device-dir to build-debug-ssh.py from build-fuxi-runtime.py so staged tree builds locate device/package/fuxi-sh.m (#61).", "Added board XNU patch patches/xnu/fuxi-kqueue-wl-discover-only.patch supporting Darwin 26 (iOS 27.0.1) EVFILT_WORKLOOP NOTE_WL_DISCOVER_ONLY (fflags bit 9, 0x200 / 0x388) discover-only workloop owner probes in bsd/kern/kern_event.c, fixing premature NOTE_WL_SYNC_WAIT wakeups and leaked NOTE_WL_SYNC_WAKE knotes that caused locationd EXC_ARM_PAC_FAIL, EOWNERDEAD, ENOENT, and trap=-61 livelocks cascading into AppStore and cameracaptured hangs.", "Bumped drivers/AppleAuthStore to 0331a48 (AppleAuthStore#7: tear down anonymous NSXPCListener cleanly on a private dead queue).", "Upstreamed 8 generic zero-conflict XNU 12377.121.6 patches (kqueue-wl-discover-only, jetsam-thread-wake-guard, prelinked-corecrypto-start, rootvnode-union-refcount, host-vm-stats-count-ratelimit, memwired-booter-size-accounting, swapin-io-priority, shared-region-size) into UniXNU/UniXNU#435 (4a9aab78) under profiles/arch/arm64e/patches/xnu/series and removed duplicates from patches/xnu/ (28 device patches remain), with duplicate guards added in scripts/pre-push-check.py.", "Added build-time V57AP CMCapture hardware-capability overlay staging (scripts/stage-cmcapture-v57.py wired into scripts/build-fuxi-runtime.py Step 7b + fingerprint) and read-only bindfs union mount patches/xnu/fuxi-cmcapture-v57-overlay.patch (29 device patches) over /System/Library/PrivateFrameworks/CMCapture.framework/V57 when cam >= 1.", "Refactored scripts/build-fuxi-runtime.py to attach request[os_image] once via a shared os_mount across steps 1..7b with 5x retry/backoff on transient hdiutil attach busy errors."]
++findings = ["Reuse the same pristine 72 GiB first-install seed and a verified local root image. No root image upload.", "Replaced ad-hoc Apple ID/HAL packaging scripts with unified scripts/build-fuxi-runtime.py powered by UniXNU/NativeMetal, UniXNU/AppleAuthStore (including kernel FairPlayPager), and UniXNU/QcomSdx70Baseband QcomCellularAgent.", "Verified all 126 XNU patches across arch (90), soc (2), os (5), and device (29) layers apply cleanly via git apply onto xnu-12377.121.6 with zero conflicts or duplicates.", "Added input-fingerprint runtime bundle caching (runtime-cache.json) to scripts/build-fuxi-runtime.py and verified first real Xiaomi 13 hardware boot reaches XNU 16 KiB hand-off (TGran16=1, usable 0x272CFC000, pages=0x9c174) using BootShim/InPlace.S (scripts/repack-fuxi-inplace-boot.py, append_dtb=false).", "Excluded !com.apple.iokit.IOAccessoryManager and !com.apple.iokit.IOSerialFamily in profile.toml (matching sheng exclusion pattern) and removed their 6 baseline entries from prelink-regression.json after hardware boot hit IOSerialBSDClient unmapped stub 0xfffffff00a2b6c48.", "Wired PE_builtin_boot_args fallback in pexpert/gen/bootargs.c and read-only hw.unixnu_dpu_ubwc_scanout allowlist in kern_newsysctl.c (fuxi-ios27-bringup.patch), removed duplicate fuxi-owner-skip-launch-constraints.patch (already provided by UniXNU zzyc-owner-skip-launch-constraints.patch), and gated AppSync SpringBoard overlay behind appsync-sb=1 (default 0) in fuxi-appsync-runtime.patch while keeping installd/helper/dylib active.", "Removed the one-shot /private/var/ngpu/ls-store-v3 marker skip in fuxi-staged-apps-union.patch (#5) so com.apple.LaunchServices-* is cleanly rebuilt on every boot (matching UniXNU-sheng 506711b; ls-keep=1 opt-out), permanently fixing Boot #2+ staged app loss without recreating Data.", "Pinned UniXNU/AppleAuthStore@63e655a (#1: RW_FPDEC_BACKEND_AUTO, disabled.plist-aware fairplayd XPC interpose, Music/MobileStore/Podcasts/atc/videosubscriptionsd/askpermissiond/Passwords roles) and UniXNU/AppleKeyStoreState@2051df3 (#12: iOS 27 selectors 105 & 57), consolidated the 768 B vmm-hide default directly in fuxi-vmm-present-proc-filter.patch, re-enabled nearbyd/backupd/searchpartyd/maild/financed, and set /product/udid-version=2 (#7).", "Added board XNU patch patches/xnu/fuxi-rootvnode-union-refcount.patch (#42) to take a balanced vnode_ref(original_os_root) under vnode_getwithref()/vnode_put() immediately before union-mounting V57SystemCryptex over '/', fixing the reboot_kernel() -> vfs_unmountall() -> apfs_vfsop_unmount() vnode_rele_ext negative-usecount panic captured in fx_t10/fx_t11.", "Added board XNU patch patches/xnu/fuxi-swapin-io-priority.patch (#43, verified zero-fuzz/zero-offset on xnu-12377.121.6) granting transient THROTTLE_LEVEL_TIER0 I/O priority to demand c_seg_swapin() Freezer thaw reads on native UFS and exporting vm.swapin_iotier_boost / vm.swapin_iotier_grants unconditionally on iOS.", "Bumped drivers/AppleAuthStore to b3d40055 (#51 / AppleAuthStore#5: AppStore 0x8BADF00D main-thread fix, genuine JWT media token validation, AMSMescalFairPlay stub/8099 guard, deferred dyld4 swizzling, Seatbelt EPERM Anisette URL fallback, os_log, and Fake-IP DNS), added patches/xnu/fuxi-jetpack-cache-sandbox.patch granting Apple-signed JetEngine/Store platform binaries strictly read-only VFS/mmap access to jetpackassetd's InternalDaemon Library/Caches/JetPackCache subtree under stock iOS 27 Sandbox.kext (fixing AppStore/Music reopen blank white screen across both fresh and persistent Data volumes), expanded fuxi-vmm-present-proc-filter.patch with jetpackassetd/amsengagementd/accountsd/promotedcontentd/adprivacyd/appstorecomponentsd/clipserviced, and added managedappdistributiond/CategoriesService/SeymourMetricsService/clipserviced/appstorecomponentsd/AppStoreWidgetsExtension/ProductPageExtension + verified AMFI CSIDs to fuxi-apple-auth-store-inject.patch.", "Wired scripts/build-debug-ssh.py Step 4b into scripts/build-fuxi-runtime.py to stage 16 KiB-signed /usr/libexec/dropbear, /usr/libexec/fuxi-sh, optional UNIXNU_SSH_PUBKEY authorized_keys, and org.unixnu.fuxi.dropbear LaunchDaemon into the unified NGPUADD2 addon and owner-trust.bundle with runtime fingerprint tracking (#57).", "Bumped drivers/AppleAuthStore to 6173cf9 (#60 / AppleAuthStore#6: fix AppStore main-thread self-IPC deadlock in hook_fp_xpc_create_mach via dedicated background queue).", "Passed --device-dir to build-debug-ssh.py from build-fuxi-runtime.py so staged tree builds locate device/package/fuxi-sh.m (#61).", "Added board XNU patch patches/xnu/fuxi-kqueue-wl-discover-only.patch supporting Darwin 26 (iOS 27.0.1) EVFILT_WORKLOOP NOTE_WL_DISCOVER_ONLY (fflags bit 9, 0x200 / 0x388) discover-only workloop owner probes in bsd/kern/kern_event.c, fixing premature NOTE_WL_SYNC_WAIT wakeups and leaked NOTE_WL_SYNC_WAKE knotes that caused locationd EXC_ARM_PAC_FAIL, EOWNERDEAD, ENOENT, and trap=-61 livelocks cascading into AppStore and cameracaptured hangs.", "Bumped drivers/AppleAuthStore to 0331a48 (AppleAuthStore#7: tear down anonymous NSXPCListener cleanly on a private dead queue).", "Upstreamed 8 generic zero-conflict XNU 12377.121.6 patches (kqueue-wl-discover-only, jetsam-thread-wake-guard, prelinked-corecrypto-start, rootvnode-union-refcount, host-vm-stats-count-ratelimit, memwired-booter-size-accounting, swapin-io-priority, shared-region-size) into UniXNU/UniXNU#435 (4a9aab78) under profiles/arch/arm64e/patches/xnu/series and removed duplicates from patches/xnu/ (28 device patches remain), with duplicate guards added in scripts/pre-push-check.py.", "Added build-time V57AP CMCapture hardware-capability overlay staging (scripts/stage-cmcapture-v57.py wired into scripts/build-fuxi-runtime.py Step 7b + fingerprint) and read-only bindfs union mount patches/xnu/fuxi-cmcapture-v57-overlay.patch (29 device patches) over /System/Library/PrivateFrameworks/CMCapture.framework/V57 when cam >= 1.", "Refactored scripts/build-fuxi-runtime.py to attach request[os_image] once via a shared os_mount across steps 1..7b with 5x retry/backoff on transient hdiutil attach busy errors."]
 +completion = ["Require the 12 GB Android v4 boot image, matching 72 GiB Data seed, and a decoded kernel with the dedicated partition check. Prior CI results are upstream references only."]
  limits = ["Full arm64e kernel/prelink/APFS packaging requires a macOS host with Xcode and iPhoneOS SDK; on-device boot verification awaits hardware."]
 -next_action = ["Flash boot-12gb.img and userdata-fuxi-256gb-ios27.0.1-sparse.img to Xiaomi 13 12+256GB hardware."]
@@ -343,7 +344,7 @@ index 8409bdb..a479e9f 100755
  
  WORK_DIR="$ROOT/out/fuxi/$OS_PROFILE/fuxi"
 diff --git a/scripts/pre-push-check.py b/scripts/pre-push-check.py
-index c713f28..9f548b2 100755
+index c713f28..16bb94a 100755
 --- a/scripts/pre-push-check.py
 +++ b/scripts/pre-push-check.py
 @@ -70,9 +70,11 @@ def check_configs():
@@ -352,7 +353,7 @@ index c713f28..9f548b2 100755
      ud = board.get('userdata', {})
 -    if (ud.get('first_lba'), ud.get('last_lba'), ud.get('lba_bytes')) != (3110976, 62165000, 4096):
 -        raise CheckFailure(f'Unexpected 12+256GB fuxi LUN 0 userdata geometry: {ud}')
-+    if (ud.get('first_lba'), ud.get('last_lba'), ud.get('lba_bytes')) != (99164203, 124331002, 4096):
++    if (ud.get('first_lba'), ud.get('last_lba'), ud.get('lba_bytes')) != (0, 36700158, 4096):
 +        raise CheckFailure(f'Unexpected 12+512GB fuxi LUN 0 unixnu geometry: {ud}')
  
 +    if rt.get('data_gib') != 72:
@@ -391,10 +392,10 @@ index c713f28..9f548b2 100755
  def check_porting_record(unixnu):
 diff --git a/scripts/prepare-dual-ufs.py b/scripts/prepare-dual-ufs.py
 new file mode 100644
-index 0000000..0944edd
+index 0000000..9b4ef8c
 --- /dev/null
 +++ b/scripts/prepare-dual-ufs.py
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,103 @@
 +#!/usr/bin/env python3
 +# SPDX-License-Identifier: BSD-2-Clause-Patent
 +"""Apply the board storage selection to the pinned submodule before compiling."""
@@ -403,16 +404,77 @@ index 0000000..0944edd
 +
 +root = Path(__file__).resolve().parents[1]
 +driver = root / "drivers/ShengUfs"
++if not __debug__: raise SystemExit("Assertions must be enabled")
 +assert subprocess.check_output(["git", "-C", str(driver), "rev-parse", "HEAD"], text=True).strip() == "f47a6ec32439745f93901b0ed9c14223a74b3964"
 +board = tomllib.loads((root/"board.toml").read_text())
-+assert board["userdata"] == dict(first_lba=99164203,last_lba=124331002,lba_bytes=4096)
++assert board["userdata"] == dict(first_lba=0,last_lba=36700158,lba_bytes=4096)
 +assert board["payload"]["runtime"]["data_gib"] == 72
 +file = driver / "RootLayout.h"
 +text = subprocess.check_output(["git","-C",str(driver),"show","HEAD:RootLayout.h"]).decode()
 +assert text.count('static const char wanted[] = "userdata";') == 1
 +text = text.replace('"userdata"', '"unixnu"').replace("userdata partition","unixnu partition")
-+text = text.replace("if (!found || layout->userdataLast < layout->userdataFirst)", "if (!found || layout->userdataFirst != 99164203ULL || layout->userdataLast != 124331002ULL)")
-+assert 'layout->userdataFirst != 99164203ULL' in text
++# The board uses relative image capacity. Obtain physical offsets only from verified GPTs.
++def replace_one(needle, replacement):
++    global text
++    if text.count(needle) != 1:
++        raise SystemExit("Unexpected ShengUfs parser revision")
++    text = text.replace(needle, replacement)
++
++replace_one('  gRootDiagnostic.stage = "GPT entries";', """  // The two headers have opposite current/alternate LBAs and distinct entry-array locations.
++  // Use disjoint ranges in the existing scratch space. No extra stack buffers or disk writes.
++  static_assert (kDataMax >= 40960, "GPT workspace");
++  if (backup != 124331007ULL || first != 6 || last != 124331002ULL ||
++      entriesLba != 2 || count != 128 || headerBytes != 92) {
++    *why = "fuxi LUN0 geometry";
++    return false;
++  }
++  gRootDiagnostic.stage = "GPT mirror";
++  uint8_t *mirror = gScratch + 16384;
++  uint8_t *copy = mirror + 4096;
++  if (hostRead4k (0, backup, 1, mirror) != kIOReturnSuccess ||
++      memcmp (mirror, gScratch, 16) || le32 (mirror + 20) ||
++      rootCrc32 (mirror, headerBytes, true) != le32 (mirror + 16) ||
++      le64 (mirror + 24) != backup || le64 (mirror + 32) != 1 ||
++      memcmp (mirror + 40, gScratch + 40, 32) ||
++      le64 (mirror + 72) != backup - blocks ||
++      memcmp (mirror + 80, gScratch + 80, 12) ||
++      hostRead4k (0, backup - blocks, blocks, copy) != kIOReturnSuccess) {
++    *why = "fuxi GPT mirror";
++    return false;
++  }
++  gRootDiagnostic.stage = "GPT entries";""")
++replace_one("if (rootCrc32 (gScratch, count * 128) != entriesCrc)",
++            "if (rootCrc32 (gScratch, count * 128) != entriesCrc || memcmp (copy, gScratch, count * 128))")
++replace_one("  bool found = false;", """  bool found = false, hasAndroid = false, hasSuper = false;
++  uint64_t androidEnd = 0;""")
++replace_one("    bool match = true;", """    // Match complete UTF-16LE labels. Never select the Android partition as a root.
++    auto named = [entry] (const char *label) {
++      for (unsigned c = 0; c < 36; ++c) {
++        if (entry[56 + 2*c] != static_cast<uint8_t> (label[c]) || entry[57 + 2*c]) return false;
++        if (!label[c]) return true;
++      }
++      return false;
++    };
++    if (named ("super")) {
++      if (hasSuper || entryFirst != 751680ULL || entryLast != 3110975ULL) {
++        *why = "fuxi super boundary";
++        return false;
++      }
++      hasSuper = true;
++    }
++    if (named ("userdata")) {
++      if (hasAndroid || entryFirst < 3110976ULL || entryLast - entryFirst + 1 != 84519867ULL) {
++        *why = "fuxi userdata boundary";
++        return false;
++      }
++      hasAndroid = true;
++      androidEnd = entryLast;
++    }
++    bool match = true;""")
++replace_one("if (!found || layout->userdataLast < layout->userdataFirst)", """if (!found || !hasAndroid || !hasSuper || androidEnd >= layout->userdataFirst ||
++      layout->userdataLast - layout->userdataFirst + 1 != 36700159ULL)""")
++replace_one('"no unixnu partition"', '"no unixnu partition (fuxi 140 GiB)"')
++replace_one('"userdata first block read"', '"unixnu first block read"')
 +# 24A446 legacy images name the two volumes in reverse. Only normalize labels when
 +# both disks and their matching hash tables have the exact signed profile digests.
 +checks = ["layout->windows == 2", "layout->objects == 2"]
