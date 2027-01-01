@@ -33,7 +33,10 @@ jobs:
           test "$(git write-tree)" = "81e2f4b66ec5f11e11c43782634f4ba0850180ed"
           git apply --index ../build-config/trace.patch
           test "$(git write-tree)" = "0fcc756384c6e2848f7541f937266d6be76d853f"
-          git diff --cached --check -- package/BootLog.c package/BootReset.c package/FuxiWdtTrace.h
+          git apply --index ../build-config/thermal.patch
+          test "$(git write-tree)" = "90cfcffe118a6d922d126f4c2ae293061dc9eb29"
+          echo "32884aa5c2b590a6602969a4fc88f9e8ccf2ce634d5127e6acb8b27e721b2317  package/CpuFreqProbe.cpp" | shasum -a 256 -c -
+          git diff --cached --check -- package/BootLog.c package/BootReset.c package/FuxiWdtTrace.h package/CpuFreqProbe.cpp
           bash -n scripts/package.sh
           python3 scripts/stage-cmcapture-v57.py --self-test
           python3 scripts/prepare-dual-ufs.py

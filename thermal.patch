@@ -1,0 +1,36 @@
+diff --git a/package/CpuFreqProbe.cpp b/package/CpuFreqProbe.cpp
+index 797686cbcbeb397be94625463241e12783bbfe54..2bfa237953f825aa71271c15f9ea79cdca91268c 100644
+--- a/package/CpuFreqProbe.cpp
++++ b/package/CpuFreqProbe.cpp
+@@ -767,11 +767,6 @@ bool boostAdmitted(unsigned d, uint64_t nowNs, uint32_t stateKHz, uint32_t voted
+     const int32_t modeOff = fuxi_thermal_mode_offset_mc(pmode);
+-    int32_t effBoostMaxMc = gBoostMaxMc + modeOff;
+-    int32_t effBoostResumeMc = gBoostResumeMc + modeOff;
+-    if (!gThermalLegacy) {
+-        /* Allow Prime X3 3.187 GHz 1T bursts under official skin-temp protection (39 C balanced / 44 C perf). */
+-        const int32_t minDieMax = (pmode == SHENG_PM_HIGH_POWER) ? 93000 : 85000;
+-        const int32_t minDieRes = minDieMax - 5000;
+-        if (effBoostMaxMc < minDieMax) effBoostMaxMc = minDieMax;
+-        if (effBoostResumeMc < minDieRes) effBoostResumeMc = minDieRes;
+-    }
++    // The normal governor honors the configured CPU boost thresholds in every power mode.
++    // Keep the mode offset for legacy CPU policy and the independent memory guard.
++    int32_t effBoostMaxMc = gBoostMaxMc + (gThermalLegacy ? modeOff : 0);
++    int32_t effBoostResumeMc = gBoostResumeMc + (gThermalLegacy ? modeOff : 0);
+     if (effBoostMaxMc > 103000) effBoostMaxMc = 103000;
+diff --git a/porting.toml b/porting.toml
+index 9c0f80c916ab4360c08e9bacac417042565d6e80..d9871a311c4a42be55b2cf8cf7fd5da2dfcac31d 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -50,4 +50,4 @@ paths = ["package/CpuFreq*", "scripts/*armcpu*"]
+ inputs = ["SM8550 8-core EPSS three-domain DVFS, L3/LPDDR5X BCM scaling, Edge scheduler, and 24 MHz virtual timebase."]
+-configuration = ["smp=1, armcpu-spi-ipi=1, armcpu-self-ipi=1, armcpu-edge=1, cpufreq=4, cpufreq-boost=1, timebase-hz=24000000, timebase-user=1."]
+-procedure = ["Compile CpuFreqProbe.cpp + CpuFreqSnapshot.h with MiCode kalama-thermal.dtsi / SM8550 ThermalPolicy.h (95 C boost ceiling) and validate CPU/GPU/DDR/xo-therm curves with thermal_policy_host and thermallevel_host."]
++configuration = ["smp=1, armcpu-spi-ipi=1, armcpu-self-ipi=1, armcpu-edge=1, cpufreq=4, cpufreq-boost=1, cpufreq-boost-max-c=75, timebase-hz=24000000, timebase-user=1."]
++procedure = ["Check CPU boost admission at 75 C and recovery at 72 C in each normal power mode. Validate thermal_policy_host and thermallevel_host separately."]
+ findings = ["Aligned CPU frequency scaling, Edge cluster scheduling, CCIDX cache geometry, and PSCI idle hooks (fuxi-cpu-sched-ccidx.patch, fuxi-psci-idle.patch) with SM8550 16 KiB kernel parity.", "Added a 200 ms bounded timeout in reclaimMemBcmInFlight() (CpuFreqProbe.cpp) so a stalled memBcm TCS transaction releases sm8550_apps_smmu_lock instead of deadlocking AudioProbe, ModemProbe, BluetoothProbe, and VideoProbe; logged memT timeouts/in-flight state.", "Synced CpuFreqProbe.cpp and CpuFreqSnapshot.h with UniXNU-sheng (gMemBcmLock, ACV=8 only at tier>=2, dynamic L3, sheng_sched_low_power, render/game-knee/anti-LMh, quiesceForSleep), pinned drivers/ArmCpu@cec5600, preserved fuxi 200 ms TCS timeout reclaim and fuxi_cpufreq_display_power/wake, defaulted cpufreq-panel-off-park=0 on iOS, and aligned ThermalPolicy/ThermalLevel/ThermalProbe strictly to MiCode kalama-thermal.dtsi (DDR 90/5 C unconditional BCM cap, stateful xo-therm 78/8 & 80/10 C folded into ThermalLevel, removed modem CPU/GPU clamp, restored SM8550 silicon trips, GpuDcvsPolicy.h 95/5 C single source of truth; PR #10).", "Cleared APPS RSC DRV 2 IRQ_ENABLE bit 2 in CpuFreqProbe.cpp initMemBcm() and under AppsSmmuLock before programming shared TCS 2 in sendMemBcmTier() (#38).", "Wired ThermalPolicy.h sheng_cpufreq_heavy_framing() and sheng_cpufreq_mem_tier() into CpuFreqProbe.cpp (#50, keeping CpuFreqSnapshot.h 0-diff vs sheng) to gate brightQuiet, P/Prime framing lifts, l3IdleQuiet, L3/DDR targets, and 32 ms idle poll while gating activeGpuLoad on real GPU demand (>= 80 pm), and exported fuxi_cpufreq_snap_line()."]
+@@ -55,3 +55,3 @@ completion = ["All 8 cores boot under SMP with dynamic EPSS DVFS, 24 MHz virtual
+ limits = ["Panel-off PSCI core parking defaults off (cpufreq-panel-off-park=0) on iOS until on-device standby wake is qualified."]
+-next_action = ["Benchmark sustained 120 Hz UI and multi-core thermal behavior on device."]
++next_action = ["Compare stability with the same workload and watchdog settings. The CPU threshold change has no hardware validation yet."]
+ 
