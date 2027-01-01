@@ -1,0 +1,119 @@
+diff --git a/package/BootLog.c b/package/BootLog.c
+index d059c24df7609665fd5de186bf4ae4c8fe2dfc90..0b0411f619fe60c46366065fc5794fd31a4b46ce 100644
+--- a/package/BootLog.c
++++ b/package/BootLog.c
+@@ -149,2 +149,49 @@ static uint64_t fuxi_log_ticks(void) {
+ 
++/* fuxi: a single optional comparison with the Weather wallpaper extension.
++ * Match the final component of the copied exec path, as in UniXNU-fuxi
++ * 60194a72ec. No list of arbitrary programs, persistent settings or path log.
++ * Keep the evidence in unused bytes of the existing CRC-covered header. */
++struct fx_poster_sample {
++    char tag[8];
++    uint32_t enabled;
++    uint32_t rejected;
++    uint64_t first;
++};
++enum { FX_POSTER = 2912 };
++_Static_assert(FX_OFFSET + sizeof(struct fx_trace) <= FX_POSTER &&
++               sizeof(struct fx_poster_sample) == 24 && FX_POSTER + 24 <= FX_CRC,
++               "FXPOST27 header layout");
++
++static uint32_t fx_skip_poster, fx_poster_rejections;
++static uint64_t fx_poster_first;
++
++static void fx_poster_init(void) {
++    uint32_t opt = 0;
++    if (PE_parse_boot_argn("fuxi-no-weather-poster", &opt, sizeof(opt)) && opt == 1u)
++        fx_skip_poster = 1u;
++}
++
++int fuxi_reject_weather_poster(const char *path);
++int fuxi_reject_weather_poster(const char *path) {
++    if (!fx_skip_poster || !path) return 0;
++    const char *name = path;
++    for (const char *p = path; *p; ++p) {
++        if (*p == '/') name = p + 1;
++    }
++    if (strcmp(name, "WeatherPoster") != 0) return 0;
++    uint64_t empty = 0;
++    (void)__atomic_compare_exchange_n(&fx_poster_first, &empty, fuxi_log_ticks(),
++                                      0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&fx_poster_rejections, 1u, __ATOMIC_RELEASE);
++    return 1;
++}
++
++static void fx_poster_save(void) {
++    struct fx_poster_sample *p = (struct fx_poster_sample *)(gHdr + FX_POSTER);
++    memcpy(p->tag, "FXPOST27", sizeof(p->tag));
++    p->enabled = fx_skip_poster;
++    p->rejected = __atomic_load_n(&fx_poster_rejections, __ATOMIC_ACQUIRE);
++    p->first = p->rejected ? __atomic_load_n(&fx_poster_first, __ATOMIC_RELAXED) : 0;
++}
++
+ extern void fuxi_wdt_snapshot(struct fx_watch *);
+@@ -184,2 +231,3 @@ static void fx_finish_header(const struct fuxi_ufs_log_hdr *h, uint32_t panic_pa
+     fuxi_wdt_snapshot(&d->watch);
++    fx_poster_save();
+     d->sample = fuxi_log_ticks();
+@@ -212,2 +260,3 @@ static void fuxi_boot_reset_arm(void) {
+     fx_epoch = fuxi_log_ticks();
++    fx_poster_init();
+     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(fx_hz));
+diff --git a/package/FuxiWdtTrace.h b/package/FuxiWdtTrace.h
+index 6ba560e1ee9d6c4e5d4c7bcf9bb67c73a8e18724..d9e650c60bc10e6631baee8fb1bea3fbdea2b7f0 100644
+--- a/package/FuxiWdtTrace.h
++++ b/package/FuxiWdtTrace.h
+@@ -6,3 +6,3 @@
+ enum { FX_INHERIT, FX_INITIAL, FX_THREAD, FX_SLEEP, FX_RESUME, FX_SOURCES };
+-enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 14 };
++enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 27 };
+ struct fx_call {
+diff --git a/patches/xnu/fuxi-weather-trial.patch b/patches/xnu/fuxi-weather-trial.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..110b812dc70d62f204b085ab7d96a465ed83a1ef
+--- /dev/null
++++ b/patches/xnu/fuxi-weather-trial.patch
+@@ -0,0 +1,16 @@
++diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
++--- a/bsd/kern/kern_exec.c
+++++ b/bsd/kern/kern_exec.c
++@@ -2982,6 +2982,12 @@
++ 	/* Use excpath, which contains the copyin-ed exec path */
++ 	DTRACE_PROC1(exec, uintptr_t, excpath);
++ 
+++	extern int fuxi_reject_weather_poster(const char *);
+++	if (fuxi_reject_weather_poster(excpath)) {
+++		error = EPERM;
+++		goto bad_notrans;
+++	}
+++
++ 	ndp = kalloc_type(struct nameidata, Z_WAITOK | Z_ZERO | Z_NOFAIL);
++ 
++ 	NDINIT(ndp, LOOKUP, OP_LOOKUP, FOLLOW | LOCKLEAF | AUDITVNPATH1,
+diff --git a/patches/xnu/series b/patches/xnu/series
+index d0c76233f632d5640458bc02c782c55e541969f1..bfc1d7f51d082404268051cd0f1e63e32f516387 100644
+--- a/patches/xnu/series
++++ b/patches/xnu/series
+@@ -30 +30,2 @@ fuxi-perf-strip-dev-overhead.patch
+ fuxi-fp-sandbox.patch
++fuxi-weather-trial.patch
+diff --git a/porting.toml b/porting.toml
+index d9871a311c4a42be55b2cf8cf7fd5da2dfcac31d..4bda49584674232f081246f7555cf0041c659304 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -14,3 +14,3 @@ paths = ["LICENSE", "board.toml", "feeds.toml", "configs/**", "os-profiles/**",
+ inputs = ["SM8550 SoC feed pinned to UniXNU/UniXNU-sm8550-common, V57AP iOS 27.0.1 (24A446) OS profile, and 16 pinned UniXNU/* driver submodules."]
+-configuration = ["schema_version = 2; [arch] page_size = 16384; CONFIG_XNU_ARM64_16K_PAGES=y; CONFIG_XNU_NATIVE_CS_HASH_CACHE=n; [payload.runtime] gpu_backend = 'native', data_gib = 72, skip_setup = true."]
++configuration = ["Optional fuxi-no-weather-poster=1 rejects only an exact WeatherPoster executable basename. No launch service edits are added by this option.", "schema_version = 2; [arch] page_size = 16384; CONFIG_XNU_ARM64_16K_PAGES=y; CONFIG_XNU_NATIVE_CS_HASH_CACHE=n; [payload.runtime] gpu_backend = 'native', data_gib = 72, skip_setup = true."]
+ procedure = ["Run python3 scripts/pre-push-check.py to validate configs, boot-args length (<1000 B), manifests, scripts, DTS, and host tests.", "Run .github/workflows/package.yml on macos-26 to build kernel, UEFI, payload, and boot.img."]
+@@ -237,3 +237,3 @@ paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "sc
+ inputs = ["Qualcomm DWC3 USB Device + Host (UniXNU/QcomDwc3), BootWatchdogPolicy, fuxi-logdump, and host ASan+UBSan test suite."]
+-configuration = ["usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
++configuration = ["FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
+ procedure = ["On log=1, validate the FXWTRACE v1 header CRC and inspect per-caller ping results, prior sync and panic path.", "Run python3 scripts/pre-push-check.py and inspect build-fuxi-usb-27.py --stage-only output."]
+@@ -242,3 +242,3 @@ completion = ["Run script checks, the DTS build, host tests and the porting reco
+ limits = ["A saved sample predates reset. A zero firmware return does not measure actual watchdog expiry. Validate on hardware.", "USB device/host runtime interoperability requires live hardware validation.", "Upstream repository hygiene flags two references in documentation and the companion tool. No device tests have run for this variant."]
+-next_action = ["Confirm Finder/lockdownd USB pairing and OTG host enumeration on Xiaomi 13."]
++next_action = ["Compare idle resets with the same thermal and watchdog policy. A saved count of zero is inconclusive.", "Confirm Finder/lockdownd USB pairing and OTG host enumeration on Xiaomi 13."]
+ 
