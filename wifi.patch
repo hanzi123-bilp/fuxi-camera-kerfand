@@ -1,0 +1,307 @@
+diff --git a/package/BootLog.c b/package/BootLog.c
+index 0b0411f619fe60c46366065fc5794fd31a4b46ce..7f43f9ecdf5a28169fc665399d800d7c1f0128d8 100644
+--- a/package/BootLog.c
++++ b/package/BootLog.c
+@@ -14,2 +14,3 @@
+ #include "FuxiWdtTrace.h"
++#include "FuxiWifiTrace.h"
+ 
+@@ -196,2 +197,80 @@ static void fx_poster_save(void) {
+ 
++/* One try only, including on panic. A busy sample or a dropped event must
++ * remain visible to the reader. No allocation, sleeping, radio or UFS calls. */
++_Static_assert(FX_POSTER + sizeof(struct fx_poster_sample) <= FW29_OFFSET &&
++               FW29_OFFSET % 8 == 0 && sizeof(struct fw29_row) == 32 &&
++               sizeof(struct fw29_view) == 640 &&
++               FW29_OFFSET + sizeof(struct fw29_view) <= FX_CRC, "FXWIFI29 ABI");
++static struct fw29_view fw29;
++static uint32_t fw29_gate, fw29_dropped;
++static int fw29_take(void) {
++    return !__atomic_exchange_n(&fw29_gate, 1u, __ATOMIC_ACQUIRE);
++}
++static void fw29_leave(void) {
++    __atomic_store_n(&fw29_gate, 0u, __ATOMIC_RELEASE);
++}
++static void fw29_drop(void) {
++    __atomic_fetch_add(&fw29_dropped, 1u, __ATOMIC_RELAXED);
++}
++uint32_t fuxi_wifi_new(void) {
++    if (!fw29_take()) { fw29_drop(); return 0; }
++    uint32_t id = ++fw29.requests;
++    if (!id) id = ++fw29.requests;
++    struct fw29_row *row = &fw29.rows[(id - 1u) % FW29_SLOTS];
++    if (row->id && row->step < FW29_MEMORY) ++fw29.overwritten;
++    row->id = id;
++    row->step = FW29_NEW;
++    row->path = 1u << FW29_NEW;
++    row->rc = 0;
++    row->tick = row->start = fuxi_log_ticks();
++    fw29_leave();
++    return id;
++}
++void fuxi_wifi_note(uint32_t id, uint32_t step, int32_t rc) {
++    if (!fw29_take()) { fw29_drop(); return; }
++    if (step == FW29_STALE) {
++        ++fw29.stale;
++    } else if (step == FW29_UNPAIRED) {
++        ++fw29.unpaired;
++    } else if (step == FW29_DOWN) {
++        ++fw29.down;
++        fw29.last_down = rc;
++        fw29.down_tick = fuxi_log_ticks();
++    } else if (id && step > FW29_NEW && step <= FW29_LOST) {
++        struct fw29_row *row = &fw29.rows[(id - 1u) % FW29_SLOTS];
++        if (row->id != id) {
++            fw29_drop();
++        } else if (row->step < FW29_MEMORY && step > row->step) {
++            /* A completion can run before the submitter returns. Never
++             * replace a terminal state with WAIT or a second outcome. */
++            row->path |= 1u << step;
++            row->step = step;
++            row->rc = rc;
++            row->tick = fuxi_log_ticks();
++            if (step == FW29_DONE && rc == 0) {
++                ++fw29.ok;
++                fw29.success = *row;
++            } else if (step >= FW29_MEMORY) {
++                ++fw29.fail;
++                fw29.failure = *row;
++            }
++        }
++    }
++    fw29_leave();
++}
++static void fw29_save(void) {
++    struct fw29_view *v = (struct fw29_view *)(gHdr + FW29_OFFSET);
++    if (fw29_take()) {
++        memcpy(v, &fw29, sizeof(*v));
++        fw29_leave();
++    } else {
++        memset(v, 0, sizeof(*v));
++        v->busy = 1;
++    }
++    memcpy(v->tag, "FXWIFI29", sizeof(v->tag));
++    v->version = 1;
++    v->bytes = sizeof(*v);
++    v->dropped = __atomic_load_n(&fw29_dropped, __ATOMIC_RELAXED);
++}
++
+ extern void fuxi_wdt_snapshot(struct fx_watch *);
+@@ -232,2 +311,3 @@ static void fx_finish_header(const struct fuxi_ufs_log_hdr *h, uint32_t panic_pa
+     fx_poster_save();
++    fw29_save();
+     d->sample = fuxi_log_ticks();
+diff --git a/package/FuxiWdtTrace.h b/package/FuxiWdtTrace.h
+index d9e650c60bc10e6631baee8fb1bea3fbdea2b7f0..b359371f5b797cfd3faea5c7db945a0a01c2d380 100644
+--- a/package/FuxiWdtTrace.h
++++ b/package/FuxiWdtTrace.h
+@@ -6,3 +6,3 @@
+ enum { FX_INHERIT, FX_INITIAL, FX_THREAD, FX_SLEEP, FX_RESUME, FX_SOURCES };
+-enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 27 };
++enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 29 };
+ struct fx_call {
+diff --git a/package/FuxiWifiTrace.h b/package/FuxiWifiTrace.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6af08502d2805c077d32eb7cc6459cd6f2a23395
+--- /dev/null
++++ b/package/FuxiWifiTrace.h
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef FUXI_WIFI_TRACE_H
++#define FUXI_WIFI_TRACE_H
++#include <stdint.h>
++/* Only stage IDs, result codes, counts and hardware ticks. No request buffers. */
++enum {
++    FW29_OFFSET = 2944, FW29_SLOTS = 16,
++    FW29_NEW = 1, FW29_QUEUED, FW29_WORKER, FW29_DRAIN, FW29_BEGIN,
++    FW29_SUBMIT, FW29_WAIT,
++    FW29_MEMORY = 8, FW29_LAYOUT, FW29_COPY, FW29_VERSION,
++    FW29_BOUNDS, FW29_PROFILE, FW29_OFF, FW29_DRAIN_ERROR, FW29_SM_ERROR,
++    FW29_SUBMIT_ERROR, FW29_DONE, FW29_TIMEOUT, FW29_CANCEL, FW29_POWER,
++    FW29_LOST, FW29_STALE, FW29_DOWN, FW29_UNPAIRED
++};
++struct fw29_row {
++    uint32_t id, step, path;
++    int32_t rc;
++    uint64_t start, tick;
++};
++struct fw29_view {
++    char tag[8];
++    uint32_t version, bytes, busy, dropped;
++    uint32_t requests, ok, fail, stale, unpaired, down;
++    int32_t last_down;
++    uint32_t overwritten;
++    uint64_t down_tick;
++    struct fw29_row failure, success, rows[FW29_SLOTS];
++};
++#ifdef __cplusplus
++extern "C" {
++#endif
++uint32_t fuxi_wifi_new(void);
++void fuxi_wifi_note(uint32_t id, uint32_t step, int32_t rc);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/package/WifiNet.cpp b/package/WifiNet.cpp
+index 3edcaea9a6157a75c2519bf8564c9101fea4a44d..c48520377eca18f3430d1c0b7dc8454f671a93f8 100644
+--- a/package/WifiNet.cpp
++++ b/package/WifiNet.cpp
+@@ -45,2 +45,3 @@ extern "C" {
+ #include "WifiStateMachine.h"
++#include "FuxiWifiTrace.h"
+ #include "WifiProtocol.h"
+@@ -161,2 +162,9 @@ IOLock *gInlineCmdLock;
+ WifiControlState gSm;
++// Access only under gStateLock. The lower callback has no request token,
++// so match only completions the existing state machine accepts.
++uint32_t gFw29Join;
++void fw29_end(uint32_t step, int32_t rc) {
++  if (gFw29Join) fuxi_wifi_note(gFw29Join, step, rc);
++  gFw29Join = 0;
++}
+ WifiScanDedup gScanDedup;
+@@ -395,2 +403,5 @@ void on_connect_done(int result) {
+   }
++  if (!act.bits) fuxi_wifi_note(0, FW29_STALE, result);
++  else if (gFw29Join) fw29_end(FW29_DONE, result);
++  else fuxi_wifi_note(0, FW29_UNPAIRED, result);
+   const uint32_t dropped = gSm.stale_assoc_dropped;
+@@ -418,2 +429,6 @@ void on_link_lost(int reason) {
+   if (act.bits) { gConnectedBssValid = false; gConnectedApPhyCaps = WIFI_PHY_NONE; }
++  if (act.bits) {
++    if (gFw29Join) fw29_end(FW29_LOST, reason);
++    else fuxi_wifi_note(0, FW29_DOWN, reason);
++  }
+   const uint32_t dropped = gSm.stale_link_dropped;
+@@ -749,3 +764,4 @@ int copy_in(const apple80211req &rq, void *dst, size_t size) {
+ }
+-int copy_association(const apple80211req &rq, assoc_parameters &out, uint32_t &authLower, uint32_t &authUpper) {
++int copy_association(const apple80211req &rq, assoc_parameters &out, uint32_t &authLower, uint32_t &authUpper, uint32_t &failedStep) {
++  failedStep = FW29_LAYOUT;
+   // Select only an observed wire layout, never infer it from credential contents.
+@@ -756,4 +772,6 @@ int copy_association(const apple80211req &rq, assoc_parameters &out, uint32_t &a
+   union { assoc_request legacy; assoc_request27 current; } wire;
++  failedStep = FW29_COPY;
+   int error = copy_in(rq, &wire, sizeof wire);
+   if (!error) {
++    failedStep = FW29_VERSION;
+     if (rq.req_len == sizeof(assoc_request27)) {
+@@ -829,2 +847,3 @@ struct WifiCmd {
+   WifiCmdKind kind;
++  uint32_t fw29_id;
+   bool done;
+@@ -861,2 +880,3 @@ int drain_disconnect_worker(unsigned timeout_ms) {
+   const uint32_t gen = wifi_sm_disconnect_begin(&gSm, &act, &proceed);
++  if (proceed) fw29_end(FW29_CANCEL, 0);
+   if (proceed) { gConnectedBssValid = false; gConnectedApPhyCaps = WIFI_PHY_NONE; }
+@@ -897,2 +917,3 @@ int exec_cmd(WifiCmd &c) {
+     if (!powerNoop) {
++      fw29_end(FW29_POWER, 0);
+       wifi_sm_power_begin(&gSm, c.want_power, rawNow.state >= NW_STA_AUTH, now, &act, &needDisconnect);
+@@ -1035,2 +1056,4 @@ int exec_cmd(WifiCmd &c) {
+   case kCmdConnect: {
++    const uint32_t traceId = c.fw29_id;
++    fuxi_wifi_note(traceId, FW29_WORKER, 0);
+     state_lock();
+@@ -1039,3 +1062,6 @@ int exec_cmd(WifiCmd &c) {
+     state_unlock();
+-    if (radio0 != WIFI_RADIO_ON) return ENETDOWN;
++    if (radio0 != WIFI_RADIO_ON) {
++      fuxi_wifi_note(traceId, FW29_OFF, ENETDOWN);
++      return ENETDOWN;
++    }
+     // Consult both state machine and lower snapshot: any active link or pending teardown drains first.
+@@ -1044,4 +1070,5 @@ int exec_cmd(WifiCmd &c) {
+       log(6, "wifi-net: switching network: draining sta %u link %u", current.state, link0);
++      fuxi_wifi_note(traceId, FW29_DRAIN, 0);
+       const int drainErr = drain_disconnect_worker(2000);
+-      if (drainErr) return drainErr;
++      if (drainErr) { fuxi_wifi_note(traceId, FW29_DRAIN_ERROR, drainErr); return drainErr; }
+     }
+@@ -1051,7 +1078,12 @@ int exec_cmd(WifiCmd &c) {
+     state_lock();
++    fuxi_wifi_note(traceId, FW29_BEGIN, 0);
+     const int smRc = wifi_sm_join_begin(&gSm, c.modern, c.has_key, c.auth_lower, c.auth_upper,
+                                         c.user_initiated, now, &act, &assocGen);
+-    if (!smRc) { gConnectedBssValid = false; gConnectedApPhyCaps = WIFI_PHY_NONE; }
++    if (!smRc) {
++      fw29_end(FW29_CANCEL, 0);
++      gFw29Join = traceId;
++      gConnectedBssValid = false; gConnectedApPhyCaps = WIFI_PHY_NONE;
++    }
+     state_unlock();
+-    if (smRc) return ENETDOWN;
++    if (smRc) { fuxi_wifi_note(traceId, FW29_SM_ERROR, smRc); return ENETDOWN; }
+     execute_actions(act);
+@@ -1059,2 +1091,3 @@ int exec_cmd(WifiCmd &c) {
+         c.modern ? 1u : 0u, c.ssid_len, c.has_bssid ? 1 : 0, c.key_len, c.key_cipher, assocGen);
++    fuxi_wifi_note(traceId, FW29_SUBMIT, 0);
+     const int r = nw_wifi_connect(c.ssid, c.ssid_len, c.has_bssid ? c.bssid : nullptr,
+@@ -1062,2 +1095,3 @@ int exec_cmd(WifiCmd &c) {
+     if (!r) {
++      fuxi_wifi_note(traceId, FW29_WAIT, 0);
+       sheng_wifi_wake();
+@@ -1066,2 +1100,3 @@ int exec_cmd(WifiCmd &c) {
+     state_lock();
++    if (traceId == gFw29Join) fw29_end(FW29_SUBMIT_ERROR, r);
+     wifi_sm_join_submit_failed(&gSm, assocGen);
+@@ -1145,2 +1180,3 @@ int apple80211(bool set, apple80211req &rq) {
+   const int type = rq.req_type;
++  const uint32_t traceId = (set && type == kAssociate) ? fuxi_wifi_new() : 0;
+   // (not on the stack: the largest answer is 4824 bytes)
+@@ -1148,3 +1184,6 @@ int apple80211(bool set, apple80211req &rq) {
+   Out *outp = static_cast<Out *>(IOMallocData(sizeof(Out)));
+-  if (!outp) return ENOMEM;
++  if (!outp) {
++    if (traceId) fuxi_wifi_note(traceId, FW29_MEMORY, ENOMEM);
++    return ENOMEM;
++  }
+   memset(outp, 0, sizeof(Out));
+@@ -1207,4 +1246,9 @@ int apple80211(bool set, apple80211req &rq) {
+       struct Clear { assoc_parameters &p; ~Clear() { memset(&p, 0, sizeof p); } } clear{a};
+-      int error = copy_association(rq, a, authLower, authUpper); if (error) return error;
+-      if (!a.ssid_length || a.ssid_length > 32 || a.key_length > 64) return EINVAL;
++      uint32_t failedStep = 0;
++      int error = copy_association(rq, a, authLower, authUpper, failedStep);
++      if (error) { fuxi_wifi_note(traceId, failedStep, error); return error; }
++      if (!a.ssid_length || a.ssid_length > 32 || a.key_length > 64) {
++        fuxi_wifi_note(traceId, FW29_BOUNDS, EINVAL);
++        return EINVAL;
++      }
+       // The station accepts open networks, WPA passphrases and a 32-byte PMK.
+@@ -1213,2 +1257,3 @@ int apple80211(bool set, apple80211req &rq) {
+                             (a.key_cipher == 10 && a.key_length >= 8 && a.key_length <= 63))) {
++        fuxi_wifi_note(traceId, FW29_PROFILE, EINVAL);
+         log(4, "wifi-net: join unsupported cipher=%u key_len=%u auth=%x/%x",
+@@ -1220,2 +1265,3 @@ int apple80211(bool set, apple80211req &rq) {
+       cmd.kind = kCmdConnect;
++      cmd.fw29_id = traceId;
+       cmd.ssid_len = a.ssid_length;
+@@ -1243,2 +1289,3 @@ int apple80211(bool set, apple80211req &rq) {
+       }
++      fuxi_wifi_note(traceId, FW29_QUEUED, 0);
+       return submit_cmd(cmd);
+@@ -2141,2 +2188,3 @@ void trafficLog(void *, wait_result_t) {
+       const bool joinTimedOut = wifi_sm_on_join_watchdog(&gSm, now, 35000u, &joinToAct);
++      if (joinTimedOut) fw29_end(FW29_TIMEOUT, ETIMEDOUT);
+       if (joinTimedOut) { gConnectedBssValid = false; gConnectedApPhyCaps = WIFI_PHY_NONE; }
+diff --git a/porting.toml b/porting.toml
+index efb75491f0e6a73711f65bdfe59dc732d39376e7..cb45340264a28df039498f8c5898e7cd45c06607 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -158,3 +158,3 @@ paths = ["drivers/Ath12kWifi", "drivers/QcaBluetooth", "firmware/wcn7850/**", "f
+ inputs = ["Qualcomm WCN7850 Wi-Fi 7 (PCIe0 / MHI) and QCA Bluetooth HCI (QUP2 SE6 UART14)."]
+-configuration = ["wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
++configuration = ["FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
+ procedure = ["Compile Ath12kWifi (-Oz) and QcaBluetooth via build-fuxi-touch-hid-27.py and stage firmware/userspace via build-fuxi-runtime.py."]
+@@ -163,3 +163,3 @@ completion = ["WCN7850 Wi-Fi, AWDL/AirDrop, and Bluetooth audio/HID pass host te
+ limits = ["Requires WCN7850 firmware blobs extracted from the official HyperOS ROM."]
+-next_action = ["Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
++next_action = ["Correlate one join attempt with an observed time. Check the sample age, busy and drop counters before interpreting missing requests. No network identifiers are included.", "Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
+ 
+@@ -237,3 +237,3 @@ paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "sc
+ inputs = ["Qualcomm DWC3 USB Device + Host (UniXNU/QcomDwc3), BootWatchdogPolicy, fuxi-logdump, and host ASan+UBSan test suite."]
+-configuration = ["FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
++configuration = ["Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
+ procedure = ["On log=1, validate the FXWTRACE v1 header CRC and inspect per-caller ping results, prior sync and panic path.", "Run python3 scripts/pre-push-check.py and inspect build-fuxi-usb-27.py --stage-only output."]
