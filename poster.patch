@@ -71,22 +71,24 @@ index 6ba560e1ee9d6c4e5d4c7bcf9bb67c73a8e18724..d9e650c60bc10e6631baee8fb1bea3fb
  struct fx_call {
 diff --git a/patches/xnu/fuxi-weather-trial.patch b/patches/xnu/fuxi-weather-trial.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..110b812dc70d62f204b085ab7d96a465ed83a1ef
+index 0000000000000000000000000000000000000000..db9691c9eec82c60422f73950b51153f6cd8ed78
 --- /dev/null
 +++ b/patches/xnu/fuxi-weather-trial.patch
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,18 @@
 +diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +--- a/bsd/kern/kern_exec.c
 ++++ b/bsd/kern/kern_exec.c
-+@@ -2982,6 +2982,12 @@
++@@ -2982,6 +2982,14 @@
 + 	/* Use excpath, which contains the copyin-ed exec path */
 + 	DTRACE_PROC1(exec, uintptr_t, excpath);
 + 
+++#if DEVELOPMENT || DEBUG
 ++	extern int fuxi_reject_weather_poster(const char *);
 ++	if (fuxi_reject_weather_poster(excpath)) {
 ++		error = EPERM;
 ++		goto bad_notrans;
 ++	}
+++#endif
 ++
 + 	ndp = kalloc_type(struct nameidata, Z_WAITOK | Z_ZERO | Z_NOFAIL);
 + 
@@ -99,13 +101,13 @@ index d0c76233f632d5640458bc02c782c55e541969f1..bfc1d7f51d082404268051cd0f1e63e3
  fuxi-fp-sandbox.patch
 +fuxi-weather-trial.patch
 diff --git a/porting.toml b/porting.toml
-index d9871a311c4a42be55b2cf8cf7fd5da2dfcac31d..4bda49584674232f081246f7555cf0041c659304 100644
+index d9871a311c4a42be55b2cf8cf7fd5da2dfcac31d..efb75491f0e6a73711f65bdfe59dc732d39376e7 100644
 --- a/porting.toml
 +++ b/porting.toml
 @@ -14,3 +14,3 @@ paths = ["LICENSE", "board.toml", "feeds.toml", "configs/**", "os-profiles/**",
  inputs = ["SM8550 SoC feed pinned to UniXNU/UniXNU-sm8550-common, V57AP iOS 27.0.1 (24A446) OS profile, and 16 pinned UniXNU/* driver submodules."]
 -configuration = ["schema_version = 2; [arch] page_size = 16384; CONFIG_XNU_ARM64_16K_PAGES=y; CONFIG_XNU_NATIVE_CS_HASH_CACHE=n; [payload.runtime] gpu_backend = 'native', data_gib = 72, skip_setup = true."]
-+configuration = ["Optional fuxi-no-weather-poster=1 rejects only an exact WeatherPoster executable basename. No launch service edits are added by this option.", "schema_version = 2; [arch] page_size = 16384; CONFIG_XNU_ARM64_16K_PAGES=y; CONFIG_XNU_NATIVE_CS_HASH_CACHE=n; [payload.runtime] gpu_backend = 'native', data_gib = 72, skip_setup = true."]
++configuration = ["The DEVELOPMENT kernel with fuxi-no-weather-poster=1 rejects only an exact WeatherPoster executable basename. The RELEASE reference omits the board hook. No launch service edits are added by this option.", "schema_version = 2; [arch] page_size = 16384; CONFIG_XNU_ARM64_16K_PAGES=y; CONFIG_XNU_NATIVE_CS_HASH_CACHE=n; [payload.runtime] gpu_backend = 'native', data_gib = 72, skip_setup = true."]
  procedure = ["Run python3 scripts/pre-push-check.py to validate configs, boot-args length (<1000 B), manifests, scripts, DTS, and host tests.", "Run .github/workflows/package.yml on macos-26 to build kernel, UEFI, payload, and boot.img."]
 @@ -237,3 +237,3 @@ paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "sc
  inputs = ["Qualcomm DWC3 USB Device + Host (UniXNU/QcomDwc3), BootWatchdogPolicy, fuxi-logdump, and host ASan+UBSan test suite."]

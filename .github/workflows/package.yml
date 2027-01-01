@@ -37,9 +37,9 @@ jobs:
           test "$(git write-tree)" = "90cfcffe118a6d922d126f4c2ae293061dc9eb29"
           echo "32884aa5c2b590a6602969a4fc88f9e8ccf2ce634d5127e6acb8b27e721b2317  package/CpuFreqProbe.cpp" | shasum -a 256 -c -
           git apply --index --whitespace=nowarn ../build-config/poster.patch
-          test "$(git write-tree)" = "7a57bdf38b97abf0810cb80b34640680b9317d66"
+          test "$(git write-tree)" = "99acc8695741faca6ad787ba9038e948439eb29b"
           echo "00ec86093a50d89ee4df0e2de0c938706767d92bff13207bcda50d0c3e6950de  package/BootLog.c" | shasum -a 256 -c -
-          echo "785a3b225e29f61c2112612fe6eec4de6804b982fba8f3b4bf9245b2a1b6764e  patches/xnu/fuxi-weather-trial.patch" | shasum -a 256 -c -
+          echo "030a8e28c51d0c9bd3e2cdcc5c95b2673b2535fab4d57e52e9c32d3355ed4f51  patches/xnu/fuxi-weather-trial.patch" | shasum -a 256 -c -
           git diff --cached --check -- package/BootLog.c package/BootReset.c package/FuxiWdtTrace.h package/CpuFreqProbe.cpp
           bash -n scripts/package.sh
           python3 scripts/stage-cmcapture-v57.py --self-test
