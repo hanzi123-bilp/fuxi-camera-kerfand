@@ -1,0 +1,235 @@
+diff --git a/package/BootLog.c b/package/BootLog.c
+index 7f43f9ecdf5a28169fc665399d800d7c1f0128d8..f8aef5d5dfa80dbf29b6d4514451b9379edd196e 100644
+--- a/package/BootLog.c
++++ b/package/BootLog.c
+@@ -15,2 +15,3 @@
+ #include "FuxiWifiTrace.h"
++#include "FuxiWifiMeter.h"
+ 
+@@ -312,2 +313,6 @@ static void fx_finish_header(const struct fuxi_ufs_log_hdr *h, uint32_t panic_pa
+     fw29_save();
++    _Static_assert(FW29_OFFSET + sizeof(struct fw29_view) <= FX32_OFFSET &&
++                   FX32_OFFSET % 8 == 0 && sizeof(struct fx32_view) == 496 &&
++                   FX32_OFFSET + sizeof(struct fx32_view) <= FX_CRC, "FW32 layout");
++    fuxi_wifi_export32((struct fx32_view *)(gHdr + FX32_OFFSET));
+     d->sample = fuxi_log_ticks();
+diff --git a/package/FuxiWdtTrace.h b/package/FuxiWdtTrace.h
+index b359371f5b797cfd3faea5c7db945a0a01c2d380..7d0b3769d3a4facd28b5c8423999d157b9133969 100644
+--- a/package/FuxiWdtTrace.h
++++ b/package/FuxiWdtTrace.h
+@@ -6,3 +6,3 @@
+ enum { FX_INHERIT, FX_INITIAL, FX_THREAD, FX_SLEEP, FX_RESUME, FX_SOURCES };
+-enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 29 };
++enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 32 };
+ struct fx_call {
+diff --git a/package/FuxiWifiMeter.h b/package/FuxiWifiMeter.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7fab7adad6c7d1a8a723612811a858c3d77b202
+--- /dev/null
++++ b/package/FuxiWifiMeter.h
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef FUXI_WIFI_METER_H
++#define FUXI_WIFI_METER_H
++#include <stdint.h>
++enum {
++  FX32_START, FX32_TICK, FX32_JOINING, FX32_UP, FX32_RX_MOVING,
++  FX32_LINK_UP, FX32_LINK_DOWN, FX32_ON, FX32_OFF, FX32_GET,
++  FX32_SET, FX32_SET_ERR, FX32_GET_ERR, FX32_SCAN, FX32_SCAN_ROW,
++  FX32_SCAN_DONE, FX32_20S, FX32_20G, FX32_RESULT_GET, FX32_LEAVE,
++  FX32_AUTH_SET, FX32_WORKER, FX32_BEGIN, FX32_SUBMIT, FX32_SUBMIT_RC,
++  FX32_OK, FX32_FAIL, FX32_LOST, FX32_AUTO, FX32_CTL_OPEN,
++  FX32_CTL_CLOSE, FX32_CTL_RX, FX32_CTL_ERR, FX32_POST, FX32_UNSUPPORTED_SET,
++  FX32_20S_RC, FX32_TRACE, FX32_CURRENT, FX32_STALE, FX32_SCAN_ERR,
++  FX32_COUNT, FX32_OFFSET = 3584, FX32_MAGIC = 0x32335746
++};
++struct fx32_view {
++  uint32_t magic, bytes, completed_before, started_after;
++  uint64_t sample[FX32_COUNT];
++  uint32_t count[FX32_COUNT];
++};
++#ifdef __cplusplus
++extern "C" {
++#endif
++void fuxi_wifi_mark32(unsigned kind, int code);
++void fuxi_wifi_export32(struct fx32_view *v);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/package/WifiNet.cpp b/package/WifiNet.cpp
+index c48520377eca18f3430d1c0b7dc8454f671a93f8..940e96110d9d99698041f6e49d74dcbef81d04f2 100644
+--- a/package/WifiNet.cpp
++++ b/package/WifiNet.cpp
+@@ -46,2 +46,39 @@ extern "C" {
+ #include "FuxiWifiTrace.h"
++#include "FuxiWifiMeter.h"
++// Independent of the association rows. No allocations, waits or request data.
++// The high word of each last sample is the low 32 bits of physical time (ms).
++static_assert(FX32_COUNT == 40 && sizeof(struct fx32_view) == 496, "FW32 layout");
++static struct fx32_view fx32;
++static uint32_t fx32_started, fx32_completed;
++static uint32_t fx32_time(void) {
++#ifdef FX32_HOST_TEST
++  return fx32_test_ms();
++#else
++  uint64_t ticks, hz;
++  __asm__ volatile("mrs %0, cntpct_el0" : "=r"(ticks));
++  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
++  if (!hz) return 0;
++  return (uint32_t)((ticks / hz) * 1000u + ((ticks % hz) * 1000u) / hz);
++#endif
++}
++extern "C" void fuxi_wifi_mark32(unsigned kind, int code) {
++  if (kind >= FX32_COUNT) return;
++  __atomic_fetch_add(&fx32_started, 1u, __ATOMIC_ACQ_REL);
++  const uint64_t packed = ((uint64_t)fx32_time() << 32) | (uint32_t)code;
++  __atomic_store_n(&fx32.sample[kind], packed, __ATOMIC_RELEASE);
++  __atomic_fetch_add(&fx32.count[kind], 1u, __ATOMIC_RELAXED);
++  __atomic_fetch_add(&fx32_completed, 1u, __ATOMIC_RELEASE);
++}
++extern "C" void fuxi_wifi_export32(struct fx32_view *v) {
++  v->magic = FX32_MAGIC;
++  v->bytes = sizeof(*v);
++  v->completed_before = __atomic_load_n(&fx32_completed, __ATOMIC_ACQUIRE);
++  for (unsigned i = 0; i < FX32_COUNT; ++i) {
++    v->sample[i] = __atomic_load_n(&fx32.sample[i], __ATOMIC_ACQUIRE);
++    v->count[i] = __atomic_load_n(&fx32.count[i], __ATOMIC_RELAXED);
++  }
++  __atomic_thread_fence(__ATOMIC_ACQ_REL);
++  v->started_after = __atomic_load_n(&fx32_started, __ATOMIC_ACQUIRE);
++}
++
+ #include "WifiProtocol.h"
+@@ -223,2 +260,3 @@ void post_event(uint32_t code, const void *payload, size_t length) {
+ void post_link(bool up) {
++  fuxi_wifi_mark32(up ? FX32_LINK_UP : FX32_LINK_DOWN, 0);
+ #if SHENG_WIFI_ETHERNET
+@@ -247,2 +285,3 @@ void post_link_down(bool involuntary, int reason, int32_t rssi_dbm) {
+ void post_association_result(bool modern, int32_t result) {
++  fuxi_wifi_mark32(FX32_POST, result);
+   if (modern) {
+@@ -343,2 +382,3 @@ void cached_scan_done(thread_call_param_t, thread_call_param_t) {
+ void on_scan_done(int success) {
++  fuxi_wifi_mark32(FX32_SCAN_DONE, success);
+   (void)success;
+@@ -362,2 +402,3 @@ void on_scan_done(int success) {
+ void on_connect_done(int result) {
++  fuxi_wifi_mark32(result == NW_RES_OK ? FX32_OK : FX32_FAIL, result);
+   // Query lower station snapshot BEFORE taking gStateLock (never wrap nw_wifi_* under gStateLock).
+@@ -408,2 +449,3 @@ void on_connect_done(int result) {
+   state_unlock();
++  if (!act.bits) fuxi_wifi_mark32(FX32_STALE, result);
+   if (matchedBss) IOFreeData(matchedBss, sizeof(nw_bss_info));
+@@ -423,2 +465,3 @@ void on_connect_done(int result) {
+ void on_link_lost(int reason) {
++  fuxi_wifi_mark32(FX32_LOST, reason);
+   WifiActions act{};
+@@ -909,2 +952,3 @@ int exec_cmd(WifiCmd &c) {
+   case kCmdPower: {
++    fuxi_wifi_mark32(c.want_power ? FX32_ON : FX32_OFF, 0);
+     nw_wifi_status rawNow; nw_wifi_status_get(&rawNow);
+@@ -1056,2 +1100,3 @@ int exec_cmd(WifiCmd &c) {
+   case kCmdConnect: {
++    fuxi_wifi_mark32(FX32_WORKER, c.user_initiated ? 1 : 0);
+     const uint32_t traceId = c.fw29_id;
+@@ -1087,2 +1132,3 @@ int exec_cmd(WifiCmd &c) {
+     state_unlock();
++    fuxi_wifi_mark32(FX32_BEGIN, smRc);
+     if (smRc) { fuxi_wifi_note(traceId, FW29_SM_ERROR, smRc); return ENETDOWN; }
+@@ -1092,4 +1138,6 @@ int exec_cmd(WifiCmd &c) {
+     fuxi_wifi_note(traceId, FW29_SUBMIT, 0);
++    fuxi_wifi_mark32(FX32_SUBMIT, 0);
+     const int r = nw_wifi_connect(c.ssid, c.ssid_len, c.has_bssid ? c.bssid : nullptr,
+                                   c.has_key ? c.pass : nullptr, c.has_key ? c.key_len : 0);
++    fuxi_wifi_mark32(FX32_SUBMIT_RC, r);
+     if (!r) {
+@@ -1181,2 +1229,3 @@ int apple80211(bool set, apple80211req &rq) {
+   const uint32_t traceId = (set && type == kAssociate) ? fuxi_wifi_new() : 0;
++  if (set && type == kAssociate) fuxi_wifi_mark32(FX32_TRACE, traceId != 0);
+   // (not on the stack: the largest answer is 4824 bytes)
+@@ -1539,3 +1588,26 @@ errno_t if_ioctl(ifnet_t ifp, unsigned long cmd, void *data) {
+     const uint32_t len = rq->req_len; const int32_t val = rq->req_val;
++    // Only the operation number and errno. Never pass a buffer, length or request value.
++    const bool wantSet32 = cmd == SIOCSA80211;
++    const int op32 = rq->req_type;
++    if (wantSet32 && op32 == kAssociate) fuxi_wifi_mark32(FX32_20S, 0);
+     int e = apple80211(cmd == SIOCSA80211, *rq);
++    const int pair32 = (int)((((uint32_t)op32 & 0xffffu) << 16) | ((uint32_t)e & 0xffffu));
++    fuxi_wifi_mark32(wantSet32 ? FX32_SET : FX32_GET, pair32);
++    if (wantSet32) {
++      if (e) fuxi_wifi_mark32(FX32_SET_ERR, pair32);
++      if (e == EOPNOTSUPP) fuxi_wifi_mark32(FX32_UNSUPPORTED_SET, pair32);
++      if (op32 == kAssociate) fuxi_wifi_mark32(FX32_20S_RC, e);
++      if (op32 == kDisassociate || op32 == kDeauth) fuxi_wifi_mark32(FX32_LEAVE, e);
++      if (op32 == kAuthType) fuxi_wifi_mark32(FX32_AUTH_SET, e);
++      if (op32 == kScanReq || op32 == kScanReqMultiple) {
++        fuxi_wifi_mark32(FX32_SCAN, e);
++        if (e) fuxi_wifi_mark32(FX32_SCAN_ERR, e);
++      }
++    } else {
++      if (e && op32 != kScanResult && e != ENOENT) fuxi_wifi_mark32(FX32_GET_ERR, pair32);
++      if (op32 == kAssociate) fuxi_wifi_mark32(FX32_20G, e);
++      if (op32 == kAssociateResult) fuxi_wifi_mark32(FX32_RESULT_GET, e);
++      if (op32 == kScanResult && !e) fuxi_wifi_mark32(FX32_SCAN_ROW, 0);
++      if (op32 == kCurrentNetwork && !e) fuxi_wifi_mark32(FX32_CURRENT, 0);
++    }
+     // every request with its answer, for the first few hundred; then a type's first one only
+@@ -2137,2 +2209,3 @@ void check_input() {
+   const bool moving = stats.packets_in != lastIn, offered = gRxFrames != lastFrames;
++  if (moving) fuxi_wifi_mark32(FX32_RX_MOVING, 0);
+   lastIn = stats.packets_in; lastFrames = gRxFrames;
+@@ -2181,2 +2254,5 @@ void trafficLog(void *, wait_result_t) {
+     IOSleep(1000); nw_wifi_status st; nw_wifi_status_get(&st);
++    fuxi_wifi_mark32(FX32_TICK, st.state);
++    if (st.state == NW_STA_UP) fuxi_wifi_mark32(FX32_UP, 0);
++    if (st.state >= NW_STA_AUTH && st.state < NW_STA_UP) fuxi_wifi_mark32(FX32_JOINING, st.state);
+     age_rx_spares();
+@@ -2222,2 +2298,3 @@ void trafficLog(void *, wait_result_t) {
+ void autoJoin(void *, wait_result_t) {
++  fuxi_wifi_mark32(FX32_AUTO, 0);
+   char ssid[33] = {}, psk[65] = {};
+@@ -2310,2 +2387,3 @@ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
+   if (gIf) return;
++  fuxi_wifi_mark32(FX32_START, 0);
+ #if SHENG_WIFI_ETHERNET
+diff --git a/package/WifiProbe.cpp b/package/WifiProbe.cpp
+index 03ce34df5a6396e4dc2c876ef94bd25dc0acde89..ba488a59a63ba044b7479f6b8d0b028c773e3890 100644
+--- a/package/WifiProbe.cpp
++++ b/package/WifiProbe.cpp
+@@ -27,2 +27,3 @@
+ #include "nw_control_endpoint.h"
++#include "FuxiWifiMeter.h"
+ #include <IOKit/IOLocks.h>
+@@ -1193,2 +1194,3 @@ errno_t controlConnect(kern_ctl_ref, sockaddr_ctl *address, void **information)
+     const int status = nw_wifi_control_attach(&owner->session);
++    fuxi_wifi_mark32(FX32_CTL_OPEN, status);
+     if (status) {IOFree(owner, sizeof(*owner)); return controlError(status);}
+@@ -1203,2 +1205,3 @@ errno_t controlDisconnect(kern_ctl_ref, uint32_t, void *information) {
+     nw_wifi_control_detach(owner->session);
++    fuxi_wifi_mark32(FX32_CTL_CLOSE, 0);
+     IOLockLock(gControlLock); if (gControlClient == owner) gControlClient = nullptr; IOLockUnlock(gControlLock);
+@@ -1212,2 +1215,4 @@ errno_t controlReceive(kern_ctl_ref, uint32_t, void *information, mbuf_t packet,
+     const int status = nw_wifi_control_receive(owner->session, mbuf_pkthdr_len(packet), controlReadMbuf, packet);
++    fuxi_wifi_mark32(FX32_CTL_RX, status);
++    if (status) fuxi_wifi_mark32(FX32_CTL_ERR, status);
+     mbuf_freem(packet); return controlError(status);
+diff --git a/porting.toml b/porting.toml
+index cb45340264a28df039498f8c5898e7cd45c06607..6459a026ca75fd7dfdca381dda8f1ed612efc3cc 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -158,3 +158,3 @@ paths = ["drivers/Ath12kWifi", "drivers/QcaBluetooth", "firmware/wcn7850/**", "f
+ inputs = ["Qualcomm WCN7850 Wi-Fi 7 (PCIe0 / MHI) and QCA Bluetooth HCI (QUP2 SE6 UART14)."]
+-configuration = ["FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
++configuration = ["FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
+ procedure = ["Compile Ath12kWifi (-Oz) and QcaBluetooth via build-fuxi-touch-hid-27.py and stage firmware/userspace via build-fuxi-runtime.py."]
+@@ -163,3 +163,3 @@ completion = ["WCN7850 Wi-Fi, AWDL/AirDrop, and Bluetooth audio/HID pass host te
+ limits = ["Requires WCN7850 firmware blobs extracted from the official HyperOS ROM."]
+-next_action = ["Correlate one join attempt with an observed time. Check the sample age, busy and drop counters before interpreting missing requests. No network identifiers are included.", "Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
++next_action = ["Verify activity with a working hotspot and a new page load, then compare a single manual join within that boot. Do not infer a join error from missing events.", "Correlate one join attempt with an observed time. Check the sample age, busy and drop counters before interpreting missing requests. No network identifiers are included.", "Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
+ 
+@@ -237,3 +237,3 @@ paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "sc
+ inputs = ["Qualcomm DWC3 USB Device + Host (UniXNU/QcomDwc3), BootWatchdogPolicy, fuxi-logdump, and host ASan+UBSan test suite."]
+-configuration = ["Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
++configuration = ["Build 32 adds a 496-byte record at offset 3584 in the existing header. Each slot contains an aggregate count, numeric result and timestamp. Snapshot overlap is flagged.", "Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
+ procedure = ["On log=1, validate the FXWTRACE v1 header CRC and inspect per-caller ping results, prior sync and panic path.", "Run python3 scripts/pre-push-check.py and inspect build-fuxi-usb-27.py --stage-only output."]

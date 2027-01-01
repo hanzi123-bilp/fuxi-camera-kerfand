@@ -45,7 +45,12 @@ jobs:
           test "$(git -C drivers/Ath12kWifi rev-parse HEAD)" = "247804bdb864f8ac7c7f3f105ed00954ebaae171"
           echo "e0bf16aff1a19b0df7698e14081145388a3a4833b677e0239d3aca2a0877f1ff  package/BootLog.c" | shasum -a 256 -c -
           echo "84b6be2f1336e5d1f8aa813b1dba859bdb269f3fb8ad2a53b93a34ced93c6fd3  package/WifiNet.cpp" | shasum -a 256 -c -
-          git diff --cached --check -- package/BootLog.c package/BootReset.c package/FuxiWdtTrace.h package/CpuFreqProbe.cpp package/WifiNet.cpp package/FuxiWifiTrace.h
+          git apply --index ../build-config/meter.patch
+          test "$(git write-tree)" = "1402523e1f3df7336210a01d7840154684d86b8a"
+          echo "7f85f04fabc45d41d06f42b13bd38f694eacf2b4da924ddef749a0ed0f0ae779  package/BootLog.c" | shasum -a 256 -c -
+          echo "3ad7a67d68dd9d4258535d79fe33cac6f2622ddb49661b7f7c3919e6a737f2c1  package/WifiNet.cpp" | shasum -a 256 -c -
+          echo "70db45e781422eee4a16609c9910d35a33656a382bd45f69ac21009189603059  package/WifiProbe.cpp" | shasum -a 256 -c -
+          git diff --cached --check -- package/BootLog.c package/BootReset.c package/FuxiWdtTrace.h package/CpuFreqProbe.cpp package/WifiNet.cpp package/FuxiWifiTrace.h package/FuxiWifiMeter.h package/WifiProbe.cpp
           bash -n scripts/package.sh
           python3 scripts/stage-cmcapture-v57.py --self-test
           python3 scripts/prepare-dual-ufs.py
