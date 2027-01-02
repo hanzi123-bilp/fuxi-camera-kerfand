@@ -1,0 +1,755 @@
+diff --git a/package/FuxiWifiSurvey.h b/package/FuxiWifiSurvey.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1cd58ad88b9fdcd7e284521bd8da8835ec1c8859
+--- /dev/null
++++ b/package/FuxiWifiSurvey.h
+@@ -0,0 +1,120 @@
++// SPDX-License-Identifier: MIT
++// Bounded Wi-Fi diagnostics. No text, identifiers or addresses in the wire format.
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++#include <string.h>
++#include <stdbool.h>
++enum { S34_RUN=0, S34_SEC, S34_OPEN, S34_SEEN, S34_TEXT, S34_SKIP,
++       S34_AUTO, S34_JOIN, S34_ASSOC, S34_CAND, S34_AUTH, S34_POLICY,
++       S34_SIGNAL, S34_UNSUP, S34_TIMEOUT, S34_FAIL, S34_GOOD, S34_USER,
++       S34_NET, S34_EN, S34_UP, S34_RX, S34_TX, S34_CELL, S34_CRX, S34_CTX,
++       S34_OTHER, S34_ORX, S34_OTX, S34_REBASE, S34_SENDERR, S34_EVENTS,
++       S34_LAST, S34_END, S34_DROPS, S34_ATT, S34_HIST, S34_MAN=S34_HIST+12,
++       S34_INET=S34_MAN+3, S34_LAST_IP, S34_PEAK, S34_CPEAK, S34_OPEAK, S34_WORDS };
++enum { B34_AUTO=1, B34_JOIN=2, B34_ASSOC=4, B34_CAND=8, B34_AUTH=16,
++       B34_POLICY=32, B34_SIGNAL=64, B34_UNSUP=128, B34_TIMEOUT=256,
++       B34_FAIL=512, B34_GOOD=1024, B34_USER=2048 };
++typedef struct { uint32_t w[S34_WORDS]; } Count34;
++typedef struct { uint32_t rx,tx; bool seen; } Base34;
++static inline uint32_t sum34(uint32_t a,uint32_t b) {
++    return b>9999999u-a?9999999u:a+b;
++}
++static inline void net34(Count34 *c, Base34 *b, uint32_t i, uint32_t rx, uint32_t tx) {
++    if(b->seen && (rx<b->rx || tx<b->tx)) c->w[S34_REBASE]++;
++    else if(b->seen) {
++        c->w[i]=sum34(c->w[i],rx-b->rx);
++        c->w[i+1]=sum34(c->w[i+1],tx-b->tx);
++    }
++    b->seen=true; b->rx=rx; b->tx=tx;
++}
++// Codes are matched as literals only. A message cannot supply an arbitrary number.
++static inline int code34(const char *s) {
++    static const char *const key[]={"code=","code: ","error=","error: ","errno=","status=","result=","err=","reason="};
++    static const struct {const char *token;int v;} allowed[]={
++        {"-3900",-3900},{"-3901",-3901},{"-3902",-3902},{"-3903",-3903},
++        {"-3904",-3904},{"-3905",-3905},{"-3906",-3906},{"-3907",-3907},
++        {"-3908",-3908},{"-3909",-3909},{"-3910",-3910},{"-3911",-3911},
++        {"-3912",-3912},{"-3913",-3913},{"-3914",-3914},{"-3915",-3915},
++        {"-3916",-3916},{"-3917",-3917},{"-3918",-3918},{"-3919",-3919},
++        {"-3920",-3920},{"-3930",-3930},{"-3950",-3950},{"-50",-50},
++        {"-25300",-25300},{"-25308",-25308},{"-25293",-25293},
++        {"-1",-1},{"1",1},{"2",2},{"5",5},{"6",6},{"8",8},{"12",12},{"13",13},
++        {"16",16},{"19",19},{"22",22},{"35",35},{"45",45},{"50",50},{"51",51},
++        {"60",60},{"61",61},{"64",64},{"65",65},{"80",80},{"89",89},{"102",102}};
++    for(size_t i=0;i<sizeof key/sizeof *key;i++) {
++        const char *q=strstr(s,key[i]);
++        if(!q || (q!=s && ((q[-1]>='a'&&q[-1]<='z') || (q[-1]>='0'&&q[-1]<='9'))))continue;
++        q+=strlen(key[i]);
++        for(size_t j=0;j<sizeof allowed/sizeof *allowed;j++) {
++            const size_t n=strlen(allowed[j].token);
++            if(!strncmp(q,allowed[j].token,n) && (!q[n] || strchr(" \t,;})]\r\n",q[n])))return allowed[j].v;
++        }
++    }
++    return 0;
++}
++static inline void note34(Count34 *c,const char *s,uint32_t sec) {
++    char text[2049];
++    size_t n=0;
++    for(;n<sizeof text-1 && s[n];n++) {
++        unsigned char a=(unsigned char)s[n];
++        text[n]=(char)((a>='A'&&a<='Z')?a+32:a);
++    }
++    text[n]=0;
++    // Do not turn a partial numeric token at the cut-off into a valid code.
++    const bool truncated=n==sizeof text-1;
++    uint32_t f=0;
++#define HAS34(x) (strstr(text,x)!=NULL)
++    if(HAS34("autojoin")||HAS34("auto join")||HAS34("auto-join"))f|=B34_AUTO;
++    if(HAS34("join") && !(f&B34_AUTO))f|=B34_JOIN;
++    if(HAS34("assoc")&&!HAS34("disassoc"))f|=B34_ASSOC;
++    if(HAS34("candidate")||HAS34("selection")||HAS34("eligible"))f|=B34_CAND;
++    if(HAS34("auth")||HAS34("keychain")||HAS34("credential")||HAS34("password")||HAS34("security")||HAS34("sae")||HAS34("rsn"))f|=B34_AUTH;
++    if(HAS34("policy")||HAS34("restrict")||HAS34("not allowed")||HAS34("denied")||HAS34("disabled"))f|=B34_POLICY;
++    if(HAS34("threshold")||HAS34("rssi")||HAS34("weak signal"))f|=B34_SIGNAL;
++    if(HAS34("unsupported")||HAS34("not supported")||HAS34("not compatible"))f|=B34_UNSUP;
++    if(HAS34("timed out")||HAS34("timeout"))f|=B34_TIMEOUT;
++    if(HAS34("userinitiated")||HAS34("user initiated")||HAS34("user-initiated")||HAS34("manual join")||HAS34("manualjoin"))f|=B34_USER;
++    if(!(f&(B34_AUTO|B34_JOIN|B34_ASSOC|B34_CAND|B34_AUTH|B34_USER)))return;
++    const int code=truncated?0:code34(text);
++    const bool negative=HAS34("not successful")||HAS34("unsuccessful")||HAS34("not allowed");
++    const bool failWord=HAS34("fail")&&!HAS34("failed=0")&&!HAS34("failure=0")&&!HAS34("failures=0")&&!HAS34("failed: 0");
++    if(negative||failWord||HAS34("unable to")||HAS34("reject")||HAS34("denied")||
++       HAS34("no candidate")||HAS34("not eligible")||HAS34("cannot")||HAS34("could not")||
++       HAS34("no matching")||HAS34("invalid")||HAS34("incompatible")||HAS34("below minimum")||
++       (f&B34_UNSUP)||(code && (HAS34("error")||HAS34("errno")||HAS34("err=")))||
++       HAS34("timed out"))f|=B34_FAIL;
++    if(!(f&B34_FAIL)&&(HAS34("succeeded")||HAS34("successful")||HAS34("join success")||HAS34("did associate")))f|=B34_GOOD;
++#undef HAS34
++    uint32_t *w=c->w;
++    for(unsigned i=0;i<12;i++)if(f&(1u<<i))w[S34_AUTO+i]++;
++    w[S34_LAST]=sec;
++    if(!(f&B34_FAIL))return;
++    if(f&B34_USER){
++        w[S34_MAN]=sec;w[S34_MAN+1]=f;w[S34_MAN+2]=(uint32_t)code;
++    }
++    // Keep explicitly automatic events separate. The other group also contains background events.
++    unsigned base=S34_HIST+((f&B34_AUTO)&&!(f&B34_USER)?6:0);
++    if(w[base]==sec && w[base+1]==f && w[base+2]==(uint32_t)code)return;
++    memmove(w+base+3,w+base,3*sizeof(*w));
++    w[base]=sec;w[base+1]=f;w[base+2]=(uint32_t)code;
++    w[S34_EVENTS]++;
++}
++static inline uint32_t checksum34(const char *s,size_t n) {
++    uint32_t a=~0u;
++    for(size_t i=0;i<n;i++){
++        a^=(uint8_t)s[i];
++        for(unsigned j=0;j<8;j++)a=(a>>1)^(0xedb88320u & (0u-(a&1u)));
++    }
++    return ~a;
++}
++static inline void digits34(char *s,uint32_t v) {
++    for(unsigned n=8;n;n--,v>>=4)s[n-1]="0123456789ABCDEF"[v&15];
++}
++enum { S34_MARK=7, S34_DATA=S34_MARK+8*S34_WORDS, S34_LEN=S34_DATA+8 };
++static inline void encode34(char *s,const Count34 *c) {
++    memcpy(s,"FXW34A:",S34_MARK);
++    for(unsigned i=0;i<S34_WORDS;i++)digits34(s+S34_MARK+i*8,c->w[i]);
++    digits34(s+S34_DATA,checksum34(s,S34_DATA));
++    s[S34_LEN]=0;
++}
+diff --git a/package/fuxi-logdump.m b/package/fuxi-logdump.m
+index 5dda18649bcc18f87c2dfe243361326586f2c8f2..142d0fb014df25c4698e172a3c642dcb1e4376ab 100644
+--- a/package/fuxi-logdump.m
++++ b/package/fuxi-logdump.m
+@@ -1,10 +1,3 @@
+ // SPDX-License-Identifier: MIT
+-// Xiaomi 13 (fuxi) iOS 27 live console diagnostic log streamer.
+-//
+-// The unified log is not persisted on this port, so its history cannot be read; the live stream can (what `log stream` uses:
+-// LoggingSupport's os_activity_stream). This daemon follows it and keeps the messages of the processes behind Apple's online
+-// services (App Store, accounts, FairPlay, activation, push, attestation, weather, location, trust), and prints them:
+-//   - to stdout, which the launchd job hands to /dev/console: the serial capture carries only critical/error/fault "FXLOG"
+-//     lines (rate limited, no disk writes, INFO/DEBUG omitted to keep boot overhead minimal).
+-// Optional: /private/var/ngpu/etc/logdump/processes.txt, one process name (or path part) per line, replaces the built-in list.
++// Optional Wi-Fi counters only. No system-wide stream or text output.
+ #import <Foundation/Foundation.h>
+@@ -21,4 +14,2 @@
+ 
+-// The public ActivityStreamAPI.h entry, with the extra word the iOS 17 port found after proc_id; which of the two layouts this
+-// system uses is decided per entry from where the image path pointer is (see imagePath).
+ typedef struct fx_stream_entry {
+@@ -37,133 +28,6 @@ typedef bool (^fx_stream_block)(fx_stream_entry *entry, int error);
+ 
+-static const char *const kDefaultProcesses[] = {
+-    "audiomxd", "VirtualAudio", "mediaserverd",
+-    "hapticd", "mediaplaybackd", "AudioConverterService", "voicememod",
+-    "cameracaptured", "Camera", "Photos", "MobileSlideShow", "assetsd", "Files", "Weather", "weatherd", "backboardd", "SpringBoard",
+-    "AppStore", "appstored", "itunesstored", "jetpackassetd",
+-    "Music", "amsengagementd", "storekitd", "itunescloudd",
+-    "Journal", "Podcasts", "MobileStore", "Freeform", "Translate", "translationd", "mobileassetd",
+-    "Setup", "budd", "mobileactivationd", "purplebuddy",
+-    "akd", "Preferences", "accountsd", "appleaccountd", "familycircled", "Family", "cdpd",
+-    "amsaccountsd", "adid", "absd", "unixnu-anisetted", "unixnu-sapd", "fuxi-cellular", "CommCenter", "abm-helper", "installd", "fairplayd.H2",
+-    "locationd", "Measure", "GeneralMapsWidget", "Maps",
+-    "wifid", "wifip2pd", "rapportd", "PerfPowerServices", "powerd", "bluetoothd", "sharingd",
+-    "NativeAdrenoMetal",
+-};
+-static char gProcesses[96][48];
+-static unsigned gProcessCount;
+-
+-static void loadProcesses(void)
+-{
+-    FILE *f = fopen("/private/var/ngpu/etc/logdump/processes.txt", "r");
+-    char line[64];
+-    while (f && fgets(line, sizeof line, f) && gProcessCount < 96) {
+-        line[strcspn(line, "\r\n#")] = 0;
+-        if (line[0]) strlcpy(gProcesses[gProcessCount++], line, sizeof gProcesses[0]);
+-    }
+-    if (f) fclose(f);
+-    if (gProcessCount) return;
+-    for (unsigned i = 0; i < sizeof kDefaultProcesses / sizeof kDefaultProcesses[0] && i < 96; ++i)
+-        strlcpy(gProcesses[gProcessCount++], kDefaultProcesses[i], sizeof gProcesses[0]);
+-}
+-
+-static bool plausible(uint64_t p)
+-{
+-    return p >= 0x100000000ULL && p < 0x1000000000ULL;   // strings need not be aligned (round 19 kept nothing)
+-}
+-
+-// The image path: at word40 in the layout with the extra word, else at word32. A pointer counts when it is plausible and
+-// points at "/". *messageOffset gets where the log message starts.
+-static const char *imagePath(const fx_stream_entry *e, size_t *messageOffset)
+-{
+-    // fuxi round 22: the iOS 27 entry is packed on 4 bytes (round 21 raw dump): pointers at 20 and 28. The message is taken
+-    // to follow the path pointer by 24 bytes, as in the older layouts (path +24 = message).
+-    static const size_t at[] = {28, 20, 40, 32};
+-    for (unsigned k = 0; k < 4; ++k) {
+-        uint64_t p;
+-        memcpy(&p, (const uint8_t *)e + at[k], 8);
+-        if (plausible(p) && *(const char *)(uintptr_t)p == '/') {*messageOffset = at[k] + 24; return (const char *)(uintptr_t)p;}
+-    }
+-    return NULL;
+-}
+-
+-static bool wanted(const char *path)
+-{
+-    const char *name = strrchr(path, '/');
+-    name = name ? name + 1 : path;
+-    for (unsigned i = 0; i < gProcessCount; ++i) {
+-        if (!strcmp(name, gProcesses[i])) return true;
+-        if (strchr(gProcesses[i], '/') && strstr(path, gProcesses[i])) return true;
+-    }
+-    return false;
+-}
+-
+-static bool noisy(const char *text)
+-{
+-    static const char *const skip[] = {
+-        "MediaSafetyNet", "runningboardd", "Decoded RBSProcessHandle",
+-        "Received state update", "Update skipped", "Hit the server",
+-        "CFPrefsManagedSource", "Update delivered for", "Country code",
+-        "country code", "Ping timer fired", "IOPowerSources",
+-        "com.apple.iokit.powerdxpc", "Monitoring process with pid",
+-        "Updating configuration of monitor", "Successfully synced configuration",
+-        "VirtualAudio_PlugIn.mm:5943", "VirtualAudio_PlugIn.mm:6300", "VirtualAudio_PlugIn.mm:6303",
+-        "Checking whether the alternate", "Alternate device specification",
+-        "Creating alternate vad specification",
+-        "HALS_IOStreamDSP.cpp:756", "HALS_IOStreamDSP.cpp:642",
+-        "BindingEvaluator::CreateWithBundleInfo", "Truncating a list of bindings",
+-        "Successfully built alternate concrete route", "Alt VAD type", "Attempt ActivateFor",
+-        "Using cached colistening", "Applying PolicyMute",
+-        "nw_", "CFPrefs", "CloudKit", "APSConnection", "CKErrorDomain",
+-        "Transaction created", "Transaction released", "rtaid::Manager",
+-        "MXAccessor.mm", "AudioSessionServerImpCommon.mm", "CMSMDebugUtility",
+-        "Evaluating dispatch of UIEvent", "Sending UIEvent", "CADisplayLink",
+-        "Reloading input views", "FigPlayMonitor", "MX_SystemStatus",
+-        "MX_RunningBoardServices", "DetectorNode.cpp", "Detector.cpp",
+-        "SpatializationManager", "SessionCore_NotificationHandlers",
+-        "AVAudioSessionCallbackDispatcher", "SessionMap.mm",
+-        "AVAudioSessionCachingUtils", "Recording audio file exists",
+-        "AudioSessionClock", "audioSessionClock_GetAnchorTime",
+-        "Sampling value:", "Flush manager", "personaAttributesForPersonaType",
+-        "Current reporterIDs", "Destroying reporter", "Stopping reporter",
+-        "Sending message. { reporterID=",
+-        "discoveryManager_updateDiscoveryModeForType", "figXPCConnection_validateReplyType",
+-        "com.apple.coremedia.endpointmanager.xpc", "exceeded 60 renewals per 60.0 minutes",
+-        "CILoadBinaryArchive Failed loading", "loadArchiveWithURL:",
+-    };
+-    for (unsigned i = 0; i < sizeof skip / sizeof skip[0]; ++i) if (strstr(text, skip[i])) return true;
+-    return false;
+-}
+-
+-static bool urgent(const char *text)
+-{
+-    static const char *const words[] = {
+-        "rror", "ail", "fault", "ault", "denied", "Denied", "nvalid", "nable to", "annot",
+-        "imeout", "imed out", "rejected", "not allowed", "unsupported", "nsupported",
+-        "EXCEPTION", "Exception", "Terminating", "unrecognized", "ASSERTION", "PRECONDITION", "CAException", "ExceptionBarrier",
+-        "Could not", "Unknown product", "Initial route", "SubPort", "ssrc",
+-        "NativeIOA2", "19.2MHz", "AHSFirmwareReadyNotifier",
+-        "AQMEIO", "AudioQueue", "-66681", "StartIO", "StartInput",
+-        "DigitalMic", "PlayAndRecord", "ClientEntry.mm:921", "SynthOutput.mm:725",
+-        "FuxiVirtualUvc", "BWFigCapture", "FigCapture",
+-        "[fuxi-metal-refuse]", "native-metal:", "protection", "GeneralMaps", "MKMapSnapshot", "VectorKit",
+-        "Activation", "activation", "Buddy", "buddy", "Setup", "Passcode", "passcode", "Biometric", "Pearl", "Keybag",
+-        "AppleAuthStore", "AARequest", "AAResponse", "AAAbsintheSigner", "AKURLSessHdrs", "AKSessionHeaders",
+-        "AKAnisette", "AIASSession", "WireReq", "unixnu-anisetted", "unixnu-sapd", "fuxi-cellular", "anisette", "AuthKit", "AppleAccount", "GrandSlam",
+-        "AKAuthentication", "authkit", "fairplay",
+-        "PencilKit", "InstalledApps", "SettingsHost", "AppSystemSettings",
+-        "AMSBag", "AMSError", "Journaling", "Moments", "Freeform", "Podcasts", "MobileStore", "Translate",
+-        "AppStore", "appstored", "itunesstored", "jetpackassetd", "Music", "amsengagementd", "storekitd", "itunescloudd", "Weather", "weatherd", "kbsync", "Mescal", "FairPlay",
+-        "AutoJoin", "autojoin", "auto-join", "Auto-Join", "KnownNetwork", "WiFiAutoJoin", "FirstAutoJoin",
+-        "AppleSmartBattery", "BatteryHealth", "PLBatteryAgent", "AirPods",
+-        "awdl0", "AWDL", "AirDrop", "wifip2pd",
+-        "ABM", "Baseband", "BBUpdater", "Mav25", "bootstage", "pbl", "qmux",
+-    };
+-    for (unsigned i = 0; i < sizeof words / sizeof words[0]; ++i) if (strstr(text, words[i])) return true;
+-    return false;
+-}
+-
+ static double now(void)
+ {
+-    struct timespec t;
+-    clock_gettime(CLOCK_MONOTONIC, &t);
++    struct timespec t={0};
++    if(clock_gettime(CLOCK_MONOTONIC, &t))return -1;
+     return (double)t.tv_sec + t.tv_nsec / 1e9;
+@@ -171,23 +35,2 @@ static double now(void)
+ 
+-static void fxlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+-static void fxlog(const char *fmt, ...)
+-{
+-    char buf[768];
+-    va_list ap;
+-    va_start(ap, fmt);
+-    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+-    va_end(ap);
+-    if (n <= 0) return;
+-    size_t len = (size_t)n;
+-    if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+-    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
+-    if (len == 0) return;
+-    /* Route through kernel printf (msgbuf + UART) so FXUFSLOG captures FXLOG lines;
+-     * fall back to /dev/console stdout if the sysctl is unavailable. */
+-    if (sysctlbyname("hw.unixnu_console_log", NULL, NULL, buf, len) != 0) {
+-        fputs(buf, stdout);
+-        fputc('\n', stdout);
+-    }
+-}
+-
+ static void fuxiRestorePersistedSettings(void)
+@@ -225,90 +68,186 @@ static void fuxiRestorePersistedSettings(void)
+ 
+-int main(void)
+-{
+-    @autoreleasepool {
+-        /* Restore saved Performance Settings & wake toggles on every boot (runs as root via launchd).
+-         * Retry after 5s and 15s so late /var mount or powerd boot init cannot reset saved values. */
+-        fuxiRestorePersistedSettings();
+-        // Only run live console os_log streaming on usb_debug=true diagnostic builds.
+-        char bootargs[1024] = {0};
+-        size_t bootargs_len = sizeof(bootargs) - 1;
+-        if (sysctlbyname("kern.bootargs", bootargs, &bootargs_len, NULL, 0) != 0 ||
+-            !strstr(bootargs, "qcom-usb-debug=1")) {
+-            sleep(5);
+-            fuxiRestorePersistedSettings();
+-            sleep(10);
+-            fuxiRestorePersistedSettings();
+-            return 0;
+-        }
+-        // fuxi round 19: launchd did not start the job with StandardOutPath /dev/console (no AMFI exec line in round 18);
+-        // the console is opened here instead.
+-        const int console = open("/dev/console", O_WRONLY | O_NOCTTY);
+-        if (console >= 0) {dup2(console, 1); dup2(console, 2); if (console > 2) close(console);}
+-        setvbuf(stdout, NULL, _IOLBF, 0);
+-        loadProcesses();
+-        void *ls = dlopen("/System/Library/PrivateFrameworks/LoggingSupport.framework/LoggingSupport", RTLD_NOW);
+-        void *(*forPid)(pid_t, uint32_t, fx_stream_block) = ls ? (void *(*)(pid_t, uint32_t, fx_stream_block))dlsym(ls, "os_activity_stream_for_pid") : NULL;
+-        void (*resume)(void *) = ls ? (void (*)(void *))dlsym(ls, "os_activity_stream_resume") : NULL;
+-        char *(*formatted)(void *) = ls ? (char *(*)(void *))dlsym(ls, "os_log_copy_formatted_message") : NULL;
+-        fxlog("FXLOG start: LoggingSupport %d stream %d resume %d format %d processes %u (default/error/fault only)",
+-              ls != NULL, forPid != NULL, resume != NULL, formatted != NULL, gProcessCount);
+-        if (!forPid || !resume || !formatted) {sleep(3600); return 1;}
+-        static double windowStart;
+-        static unsigned windowLines, dropped, seen, kept, printed;
+-        const double started = now();
+-        // flags=0: stream Default/Error/Fault ONLY (omit 0x100 OS_ACTIVITY_STREAM_INFO and 0x20 OS_ACTIVITY_STREAM_DEBUG,
+-        // which flooded diagnosticd + fuxi-logdump with ~500k messages and ~10.7 s CPU during boot).
+-        void *stream = forPid(-1, 0, ^bool(fx_stream_entry *entry, int error) {
+-            if (error || !entry) return true;
+-            if (entry->type != 0x400 && entry->type != 0x480) return true;
+-            size_t offset = 0;
+-            const char *path = imagePath(entry, &offset);
+-            if (!path) return true;
+-            ++seen;
+-            if (!wanted(path)) return true;
+-            const char *name = strrchr(path, '/');
+-            name = name ? name + 1 : path;
+-            char *text = formatted((uint8_t *)entry + offset);
+-            if (!text) return true;
+-            ++kept;
+-            const bool isSb = !strcmp(name, "SpringBoard");
+-            const bool sbAllowed = !isSb || strstr(text, "FuxiAutoLock") || strstr(text, "IdleTimer") || strstr(text, "AutoLock");
+-            const bool isWifi = !strcmp(name, "wifid");
+-            const bool wifiAllowed = !isWifi || strstr(text, "AutoJoin") || strstr(text, "autojoin") ||
+-                                     strstr(text, "auto-join") || strstr(text, "Auto-Join") ||
+-                                     strstr(text, "Known") || strstr(text, "Join") || strstr(text, "join") ||
+-                                     strstr(text, "Keychain") || strstr(text, "keychain") ||
+-                                     strstr(text, "Password") || strstr(text, "password") ||
+-                                     strstr(text, "Unlock") || strstr(text, "unlock") ||
+-                                     strstr(text, "Restrict") || strstr(text, "restrict") ||
+-                                     strstr(text, "{IP") || strstr(text, "Primary") || strstr(text, "routable") ||
+-                                     strstr(text, "fail") || strstr(text, "Fail") ||
+-                                     strstr(text, "error") || strstr(text, "Error");
+-            if (sbAllowed && wifiAllowed && !noisy(text) && (urgent(text) || isWifi)) {
+-                const double t = now();
+-                const double at = t - started;
+-                if (t - windowStart >= 1.0) {
+-                    if (dropped) fxlog("FXLOG %9.3f (%u critical lines throttled)", at, dropped);
+-                    windowStart = t; windowLines = 0; dropped = 0;
+-                }
+-                if (windowLines < 60u) {
+-                    ++windowLines;
+-                    ++printed;
+-                    if (strstr(text, "AWRemoteClient") || strstr(text, "FuxiAutoLock")) {
+-                        fxlog("FXLOG %9.3f %s[%d] %.640s", at, name, entry->pid, text);
+-                    } else {
+-                        fxlog("FXLOG %9.3f %s[%d] %.420s", at, name, entry->pid, text);
+-                    }
+-                } else ++dropped;
++// SPDX-License-Identifier: MIT
++// Diagnostic variant of the existing fuxi-logdump launch job.
++#include <mach/mach.h>
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <net/if_dl.h>
++#include <sys/socket.h>
++#include <pthread.h>
++#include <stdlib.h>
++#include "FuxiWifiSurvey.h"
++
++static Count34 counts34;
++static pthread_mutex_t lock34=PTHREAD_MUTEX_INITIALIZER;
++static double epoch34;
++static Base34 bases34[21];
++
++static bool gate34(void) {
++    char args[4096]={0};
++    size_t size=sizeof(args)-1;
++    if(sysctlbyname("kern.bootargs",args,&size,NULL,0))return false;
++    const char *flag="fxw34=1";
++    char *p=strstr(args,flag);
++    return p && (p==args || p[-1]==' ') && (!p[7] || p[7]==' ');
++}
++static pid_t target34(void) {
++    // Same process metadata interface as the board tools. Only keep an exact wifid match.
++    int mib[4]={CTL_KERN,KERN_PROC,KERN_PROC_ALL,0};
++    size_t n=0;
++    if(sysctl(mib,4,NULL,&n,NULL,0) || !n || n>8*1024*1024)return 0;
++    n+=n/4+4096;
++    struct kinfo_proc *p=malloc(n);
++    if(!p)return 0;
++    pid_t pid=0;
++    if(!sysctl(mib,4,p,&n,NULL,0)){
++        for(size_t i=0;i<n/sizeof(*p);i++){
++            if(!memcmp(p[i].kp_proc.p_comm,"wifid",6)){
++                pid=p[i].kp_proc.p_pid;break;
+             }
+-            free(text);
++        }
++    }
++    free(p);
++    return pid>1?pid:0;
++}
++static unsigned group34(const char *name) {
++    if(!strcmp(name,"en0"))return 0;
++    if(!strncmp(name,"pdp_ip",6)&&name[6]>='0'&&name[6]<='9'&&!name[7])return 1u+(name[6]-'0');
++    if(!strncmp(name,"en",2)&&name[2]>='1'&&name[2]<='9'&&!name[3])return 11u+(name[2]-'1');
++    return 20;
++}
++static void interfaces34(unsigned sec) {
++    struct ifaddrs *list=NULL;
++    if(getifaddrs(&list))return;
++    bool seen[21]={0},ipv4=false;
++    pthread_mutex_lock(&lock34);
++    counts34.w[S34_NET]++;
++    const unsigned index[3]={S34_RX,S34_CRX,S34_ORX};
++    const uint32_t before[3]={counts34.w[S34_RX],counts34.w[S34_CRX],counts34.w[S34_ORX]};
++    for(struct ifaddrs *p=list;p;p=p->ifa_next) {
++        if(!p->ifa_addr||!p->ifa_name)continue;
++        if(p->ifa_addr->sa_family==AF_INET && !strcmp(p->ifa_name,"en0"))ipv4=true;
++        if(p->ifa_addr->sa_family!=AF_LINK||!p->ifa_data)continue;
++        unsigned i=group34(p->ifa_name);
++        if(i>=20||seen[i])continue;
++        seen[i]=true;
++        const struct if_data *v=(const struct if_data *)p->ifa_data;
++        unsigned k=i==0?S34_RX:(i<=10?S34_CRX:S34_ORX);
++        if(i)counts34.w[k-1]++;
++        else{
++            counts34.w[S34_EN]++;
++            if((p->ifa_flags&IFF_RUNNING)!=0)counts34.w[S34_UP]++;
++        }
++        net34(&counts34,&bases34[i],k,v->ifi_ipackets,v->ifi_opackets);
++    }
++    if(ipv4){counts34.w[S34_INET]++;counts34.w[S34_LAST_IP]=sec;}
++    for(unsigned j=0;j<3;j++){
++        const unsigned delta=counts34.w[index[j]]-before[j];
++        if(delta>counts34.w[S34_PEAK+j])counts34.w[S34_PEAK+j]=delta;
++    }
++    pthread_mutex_unlock(&lock34);
++    freeifaddrs(list);
++}
++static void send34(unsigned sec,bool end) {
++    char line[S34_LEN+1];
++    pthread_mutex_lock(&lock34);
++    counts34.w[S34_SEC]=sec;
++    counts34.w[S34_RUN]++;
++    counts34.w[S34_END]=end?1:0;
++    Count34 snap=counts34;
++    pthread_mutex_unlock(&lock34);
++    encode34(line,&snap);
++    if(sysctlbyname("hw.unixnu_console_log",NULL,NULL,line,S34_LEN)){
++        pthread_mutex_lock(&lock34);
++        ++counts34.w[S34_SENDERR];
++        pthread_mutex_unlock(&lock34);
++    }
++}
++static void setOpen34(unsigned status){
++    pthread_mutex_lock(&lock34);
++    counts34.w[S34_OPEN]=status;
++    pthread_mutex_unlock(&lock34);
++}
++static bool subscribe34(void *ls,pid_t pid) {
++    if(pid<=1)return false;
++    void *(*streamFor)(pid_t,uint32_t,fx_stream_block)=ls?dlsym(ls,"os_activity_stream_for_pid"):NULL;
++    void (*resume)(void *)=ls?dlsym(ls,"os_activity_stream_resume"):NULL;
++    char *(*format)(void *)=ls?dlsym(ls,"os_log_copy_formatted_message"):NULL;
++    if(!streamFor||!resume||!format){setOpen34(2);return false;}
++    void *stream=streamFor(pid,0,^bool(fx_stream_entry *entry,int error) {
++        const double elapsed=now()-epoch34;
++        if(elapsed<0||elapsed>=600)return false;
++        if(error||!entry){
++            pthread_mutex_lock(&lock34);counts34.w[S34_SKIP]++;pthread_mutex_unlock(&lock34);
+             return true;
+-        });
+-        fxlog("FXLOG stream %s", stream ? "open" : "failed");
+-        if (!stream) {sleep(3600); return 1;}
+-        resume(stream);
+-        for (;;) {
+-            sleep(300);
+-            fxlog("FXLOG status: seen %u kept %u printed %u", seen, kept, printed);
+         }
++        if(entry->pid!=pid || (entry->type!=0x400&&entry->type!=0x480))return true;
++        const unsigned sec=(unsigned)elapsed;
++        static unsigned prev,quota;
++        pthread_mutex_lock(&lock34);
++        counts34.w[S34_SEEN]++;
++        if(prev!=sec){prev=sec;quota=0;}
++        if(++quota>80){counts34.w[S34_DROPS]++;pthread_mutex_unlock(&lock34);return true;}
++        pthread_mutex_unlock(&lock34);
++        // Exact 24A446 layout only. Check the image path in this process via
++        // a bounded copy before asking LoggingSupport to format its own message.
++        uint64_t ptr=0;
++        memcpy(&ptr,(const uint8_t *)entry+28,sizeof(ptr));
++        char *text=NULL;
++        static const char expected[]="/usr/sbin/wifid";
++        char path[sizeof expected]={0};
++        vm_size_t readSize=0;
++        if(ptr>=0x100000000ULL && ptr<0x1000000000ULL &&
++           vm_read_overwrite(mach_task_self(),(vm_address_t)ptr,sizeof path,
++                             (vm_address_t)path,&readSize)==KERN_SUCCESS &&
++           readSize==sizeof path && !memcmp(path,expected,sizeof path)){
++            text=format((uint8_t *)entry+52);
++        }
++        pthread_mutex_lock(&lock34);
++        if(text){counts34.w[S34_TEXT]++;note34(&counts34,text,sec);}
++        else counts34.w[S34_SKIP]++;
++        pthread_mutex_unlock(&lock34);
++        free(text);
++        return true;
++    });
++    if(!stream){setOpen34(3);return false;}
++    setOpen34(4);resume(stream);return true;
++}
++static int run34(void) {
++    // The device counter may already be nonzero at launch. Measure elapsed time.
++    if(!gate34()){
++        sleep(5);fuxiRestorePersistedSettings();
++        sleep(10);fuxiRestorePersistedSettings();
++        return 0;
++    }
++    epoch34=now();
++    if(epoch34<0){sleep(5);fuxiRestorePersistedSettings();sleep(10);fuxiRestorePersistedSettings();return 0;}
++    void *ls=dlopen("/System/Library/PrivateFrameworks/LoggingSupport.framework/LoggingSupport",RTLD_NOW);
++    unsigned saved=0,last=0;
++    bool started=false;
++    for(unsigned i=0;i<600;i++){
++        double elapsed=now()-epoch34;
++        if(elapsed<0||elapsed>=600)break;
++        const unsigned sec=(unsigned)elapsed;
++        if(!saved&&elapsed>=5){fuxiRestorePersistedSettings();saved=1;}
++        if(saved==1&&elapsed>=15){fuxiRestorePersistedSettings();saved=2;}
++        interfaces34(sec);
++        if(!started && i%3==0){
++            pthread_mutex_lock(&lock34);counts34.w[S34_ATT]++;pthread_mutex_unlock(&lock34);
++            pid_t pid=target34();
++            if(pid)started=subscribe34(ls,pid);
++            else setOpen34(1);
++        }
++        if(!i || sec>=last+3){send34(sec,false);last=sec;}
++        sleep(1);
++    }
++    double elapsed=now()-epoch34;
++    send34(elapsed>600?600u:(elapsed<0?0u:(unsigned)elapsed),true);
++    if(saved<2)fuxiRestorePersistedSettings();
++    return 0;
++}
++
++int main(void) {
++    @autoreleasepool {
++        fuxiRestorePersistedSettings();
++        return run34();
+     }
+diff --git a/package/tests/fuxi_survey_host.c b/package/tests/fuxi_survey_host.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7767903db6126c86c043a6252d10d4bd725b2bc
+--- /dev/null
++++ b/package/tests/fuxi_survey_host.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: MIT
++#include "FuxiWifiSurvey.h"
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#define CHECK(e) do { if(!(e))return __LINE__;checks++; } while(0)
++int main(int argc,char **argv) {
++    unsigned checks=0;
++    Count34 c={0}; Base34 b={0}; char out[S34_LEN+1];
++    CHECK(S34_HIST==36 && S34_LEN==463);
++    CHECK(checksum34("123456789",9)==0xcbf43926u);
++    CHECK(code34("error=123456")==0 && code34("error=102.0")==0 && code34("Mycode=102")==0);
++    CHECK(code34("join error=-3903, other")==-3903 && code34("join errno=102")==102);
++    CHECK(code34("join error=-39030")==0 && code34("join reason=1b")==0);
++    note34(&c,"Scan sample 555123456",1);
++    CHECK(c.w[S34_EVENTS]==0&&c.w[S34_LAST]==0);
++    note34(&c,"AutoJoin candidate: Below minimum RSSI threshold",10);
++    CHECK(c.w[S34_AUTO]==1&&c.w[S34_SIGNAL]==1&&c.w[S34_FAIL]==1&&c.w[S34_HIST+6]==10);
++    note34(&c,"Manual Join failed error=-3903",32);
++    CHECK(c.w[S34_USER]==1&&c.w[S34_JOIN]==1&&c.w[S34_HIST]==32&&(int32_t)c.w[S34_HIST+2]==-3903);
++    note34(&c,"WiFi association succeeded",36);
++    CHECK(c.w[S34_ASSOC]==1&&c.w[S34_GOOD]==1);
++    note34(&c,"authentication not supported errno=102",39);
++    CHECK(c.w[S34_AUTH]==1&&c.w[S34_UNSUP]==1&&c.w[S34_HIST+2]==102&&c.w[S34_HIST+3]==32);
++    note34(&c,"auto-join denied by policy",40);
++    CHECK(c.w[S34_POLICY]==1&&c.w[S34_HIST+6]==40&&c.w[S34_HIST+9]==10);
++    note34(&c,"Join timed out",50);
++    CHECK(c.w[S34_TIMEOUT]==1&&c.w[S34_HIST]==50);
++    note34(&c,"Join timed out",50);
++    CHECK(c.w[S34_EVENTS]==5);
++    net34(&c,&b,S34_RX,200,500);
++    CHECK(c.w[S34_RX]==0&&c.w[S34_TX]==0);
++    net34(&c,&b,S34_RX,913,574);
++    CHECK(c.w[S34_RX]==713&&c.w[S34_TX]==74);
++    net34(&c,&b,S34_RX,1,1);
++    CHECK(c.w[S34_REBASE]==1&&c.w[S34_RX]==713);
++    net34(&c,&b,S34_RX,0xffffffff,55);
++    CHECK(c.w[S34_RX]==9999999&&c.w[S34_TX]==128);
++    CHECK(c.w[S34_MAN]==32 && (int32_t)c.w[S34_MAN+2]==-3903);
++    Count34 neg={0};
++    note34(&neg,"Manual join unsuccessful",77);
++    CHECK(neg.w[S34_GOOD]==0 && neg.w[S34_FAIL]==1);
++    note34(&neg,"Join successful failed=0",78);
++    CHECK(neg.w[S34_GOOD]==1 && neg.w[S34_FAIL]==1);
++    char cut[2060];memset(cut,' ',sizeof cut);memcpy(cut,"manual join failed ",19);strcpy(cut+2039,"error=1022");
++    note34(&neg,cut,79);
++    CHECK(neg.w[S34_MAN+2]==0 && neg.w[S34_MAN]==79);
++    const Count34 before=c;
++    char input[4097];
++    unsigned x=1;
++    for(unsigned i=0;i<5000;i++) {
++        unsigned L=(i*97u)%4096;
++        for(unsigned j=0;j<L;j++){x=x*1664525u+1013904223u;input[j]=(char)(x>>24);}
++        input[L]=0;
++        note34(&c,input,60);
++        encode34(out,&c);
++        CHECK(strlen(out)==463&&strspn(out+7,"0123456789ABCDEF")==456);
++        CHECK(checksum34(out,S34_DATA)==strtoul(out+S34_DATA,NULL,16));
++    }
++    c=before;
++    encode34(out,&c);
++    char ref[sizeof out];memcpy(ref,out,sizeof out);
++    for(unsigned i=0;i<5000;i++){
++        snprintf(input,sizeof input,"NET_SAMPLE_%u, ssid=QA_ONLY_%u, secret=mock_%u, note=%u",i+123400,i+111101,i+456789,i);
++        note34(&c,input,77);
++        encode34(out,&c);
++        CHECK(!strcmp(out,ref));
++    }
++    if(argc>1){
++        c.w[S34_RUN]=28;c.w[S34_SEC]=81;c.w[S34_OPEN]=4;c.w[S34_SEEN]=21;
++        c.w[S34_TEXT]=20;c.w[S34_NET]=80;c.w[S34_EN]=75;c.w[S34_UP]=55;
++        c.w[S34_ATT]=3;c.w[S34_INET]=40;c.w[S34_LAST_IP]=65;c.w[S34_PEAK]=670;
++        encode34(out,&c);
++        FILE *fp=fopen(argv[1],"wb");CHECK(fp!=NULL);
++        CHECK(fwrite(out,1,S34_LEN,fp)==S34_LEN);CHECK(!fclose(fp));
++    }
++    printf("survey %u checks\n",checks);
++    return 0;
++}
+diff --git a/package/tests/fuxi_survey_stream.m b/package/tests/fuxi_survey_stream.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..a4d592e687be7c258c64dc44f8dcde52cdda5961
+--- /dev/null
++++ b/package/tests/fuxi_survey_stream.m
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: MIT
++// Exercise the actual block with a synthetic stream. No process is observed.
++#import <Foundation/Foundation.h>
++#include <dlfcn.h>
++#include <assert.h>
++#include <sys/mman.h>
++static void *lookup34(void *,const char *);
++#define dlsym lookup34
++#define main board_main
++#include "../fuxi-logdump.m"
++#undef main
++#undef dlsym
++static fx_stream_block cb;
++static int opens,formats;
++static void *synth(pid_t p,uint32_t u,fx_stream_block b){
++    assert(p==37&&u==0);cb=[b copy];return &opens;
++}
++static void go(void *p){assert(p==&opens);opens++;}
++static void *what;
++static char *formatted(void *v){assert(v==what);formats++;return strdup("manual join failed error=-3903");}
++static void *lookup34(void *obj,const char *key){
++    assert(obj==&opens);
++    if(!strcmp(key,"os_activity_stream_for_pid"))return (void *)synth;
++    if(!strcmp(key,"os_activity_stream_resume"))return (void *)go;
++    if(!strcmp(key,"os_log_copy_formatted_message"))return (void *)formatted;
++    return NULL;
++}
++int main(void) {
++    @autoreleasepool {
++        assert(!subscribe34(&opens,-1)&&!subscribe34(&opens,0)&&!subscribe34(&opens,1));
++        assert(!subscribe34(NULL,37)&&counts34.w[S34_OPEN]==2);
++        epoch34=now();
++        assert(subscribe34(&opens,37)&&opens==1&&counts34.w[S34_OPEN]==4);
++        uint64_t area[48]={0};
++        fx_stream_entry *e=(fx_stream_entry *)area;
++        e->pid=37;e->type=0x400;what=(char*)area+52;
++        assert(cb(NULL,1)&&cb(e,0)&&formats==0);
++        void *none=mmap(NULL,16384,PROT_NONE,MAP_PRIVATE|MAP_ANON,-1,0);
++        assert(none!=MAP_FAILED);
++        memcpy((char*)area+28,&none,8);
++        assert(cb(e,0)&&!formats);
++        munmap(none,16384);
++        const char *bad="/usr/sbin/other";
++        memcpy((char*)area+28,&bad,8);
++        assert(cb(e,0)&&!formats);
++        const char *correct="/usr/sbin/wifid";
++        memcpy((char*)area+28,&correct,8);
++        e->pid=38;assert(cb(e,0)&&!formats);
++        e->pid=37;e->type=1;assert(cb(e,0)&&!formats);
++        e->type=0x480;assert(cb(e,0)&&formats==1);
++        assert(counts34.w[S34_TEXT]==1&&counts34.w[S34_USER]==1);
++        assert((int32_t)counts34.w[S34_MAN+2]==-3903);
++        epoch34=now()-601;
++        assert(!cb(e,0)&&formats==1);
++        puts("PASS synthetic PID, path, message, expiry and fault tests");
++    }
++    return 0;
++}
+diff --git a/porting.toml b/porting.toml
+index 6459a026ca75fd7dfdca381dda8f1ed612efc3cc..ea892a4830a5fd77ecd82817ca41430c8865d60d 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -158,3 +158,3 @@ paths = ["drivers/Ath12kWifi", "drivers/QcaBluetooth", "firmware/wcn7850/**", "f
+ inputs = ["Qualcomm WCN7850 Wi-Fi 7 (PCIe0 / MHI) and QCA Bluetooth HCI (QUP2 SE6 UART14)."]
+-configuration = ["FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
++configuration = ["Optional fxw34=1 records aggregate interface counters and counts of selected Wi-Fi service events. No changes to the radio, authentication or the connection state machine.", "FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
+ procedure = ["Compile Ath12kWifi (-Oz) and QcaBluetooth via build-fuxi-touch-hid-27.py and stage firmware/userspace via build-fuxi-runtime.py."]
+@@ -163,3 +163,3 @@ completion = ["WCN7850 Wi-Fi, AWDL/AirDrop, and Bluetooth audio/HID pass host te
+ limits = ["Requires WCN7850 firmware blobs extracted from the official HyperOS ROM."]
+-next_action = ["Verify activity with a working hotspot and a new page load, then compare a single manual join within that boot. Do not infer a join error from missing events.", "Correlate one join attempt with an observed time. Check the sample age, busy and drop counters before interpreting missing requests. No network identifiers are included.", "Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
++next_action = ["Compare interface traffic and system event counts against a successful control before interpreting any failure. Keyword counts alone do not establish a cause.", "Verify activity with a working hotspot and a new page load, then compare a single manual join within that boot. Do not infer a join error from missing events.", "Correlate one join attempt with an observed time. Check the sample age, busy and drop counters before interpreting missing requests. No network identifiers are included.", "Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
+ 
+@@ -237,3 +237,3 @@ paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "sc
+ inputs = ["Qualcomm DWC3 USB Device + Host (UniXNU/QcomDwc3), BootWatchdogPolicy, fuxi-logdump, and host ASan+UBSan test suite."]
+-configuration = ["Build 32 adds a 496-byte record at offset 3584 in the existing header. Each slot contains an aggregate count, numeric result and timestamp. Snapshot overlap is flagged.", "Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
++configuration = ["Limit each diagnostic session to 600 seconds. Use only a wifid PID stream with exact image check and bounded self-copy. Emit only fixed numerical fields and a CRC. Preserve normal settings restore.", "Build 32 adds a 496-byte record at offset 3584 in the existing header. Each slot contains an aggregate count, numeric result and timestamp. Snapshot overlap is flagged.", "Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
+ procedure = ["On log=1, validate the FXWTRACE v1 header CRC and inspect per-caller ping results, prior sync and panic path.", "Run python3 scripts/pre-push-check.py and inspect build-fuxi-usb-27.py --stage-only output."]
+diff --git a/scripts/build-fuxi-runtime.py b/scripts/build-fuxi-runtime.py
+index c480bb728b81f9bc7a2c904761b36c49cbf7252e..e6c00d6c5de424e2a2c3436b98731d58ea2d95ac 100755
+--- a/scripts/build-fuxi-runtime.py
++++ b/scripts/build-fuxi-runtime.py
+@@ -563,2 +563,3 @@ def _runtime_fingerprint(request: dict, device: Path, tree: Path, pagesize: int,
+         device / 'package/fuxi-logdump.m',
++        device / 'package/FuxiWifiSurvey.h',
+         device / 'package/fuxi-sh.m',

@@ -3,22 +3,16 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
   package:
     runs-on: macos-26
-    timeout-minutes: 360
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      OS_PROFILE: ios-27.0.1-24A446-v57ap
-      WORK_DIR: UniXNU/out/fuxi/ios-27.0.1-24A446-v57ap/fuxi
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           repository: fhggvg/UniXNU-fuxi-Kerfand
           ref: 35a9762e6296476325f66af38d5126fa9656e48c
           path: device
-          submodules: recursive
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -42,7 +36,7 @@ jobs:
           echo "030a8e28c51d0c9bd3e2cdcc5c95b2673b2535fab4d57e52e9c32d3355ed4f51  patches/xnu/fuxi-weather-trial.patch" | shasum -a 256 -c -
           git apply --index ../build-config/wifi.patch
           test "$(git write-tree)" = "310ab4d5f2a905c29794caddfd1ed81305e6c7c0"
-          test "$(git -C drivers/Ath12kWifi rev-parse HEAD)" = "247804bdb864f8ac7c7f3f105ed00954ebaae171"
+          test "$(git rev-parse :drivers/Ath12kWifi)" = "247804bdb864f8ac7c7f3f105ed00954ebaae171"
           echo "e0bf16aff1a19b0df7698e14081145388a3a4833b677e0239d3aca2a0877f1ff  package/BootLog.c" | shasum -a 256 -c -
           echo "84b6be2f1336e5d1f8aa813b1dba859bdb269f3fb8ad2a53b93a34ced93c6fd3  package/WifiNet.cpp" | shasum -a 256 -c -
           git apply --index ../build-config/meter.patch
@@ -50,32 +44,12 @@ jobs:
           echo "7f85f04fabc45d41d06f42b13bd38f694eacf2b4da924ddef749a0ed0f0ae779  package/BootLog.c" | shasum -a 256 -c -
           echo "3ad7a67d68dd9d4258535d79fe33cac6f2622ddb49661b7f7c3919e6a737f2c1  package/WifiNet.cpp" | shasum -a 256 -c -
           echo "70db45e781422eee4a16609c9910d35a33656a382bd45f69ac21009189603059  package/WifiProbe.cpp" | shasum -a 256 -c -
-          git diff --cached --check -- package/BootLog.c package/BootReset.c package/FuxiWdtTrace.h package/CpuFreqProbe.cpp package/WifiNet.cpp package/FuxiWifiTrace.h package/FuxiWifiMeter.h package/WifiProbe.cpp
-          bash -n scripts/package.sh
-          python3 scripts/stage-cmcapture-v57.py --self-test
-          python3 scripts/prepare-dual-ufs.py
-      - uses: actions/checkout@v4
-        with:
-          repository: UniXNU/UniXNU
-          ref: ae0b6c4f0b57503eeafd2d796ca98abb81c5342a
-          path: UniXNU
-          persist-credentials: false
-          submodules: recursive
-      - uses: actions/checkout@v4
-        with:
-          repository: UniXNU/NativeMetal
-          ref: 13fdbead63070f54d7f0a95dfbbac80874fc1c81
-          path: NativeMetal
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: UniXNU/uefi-fuxi
-          ref: 979056a2c273549ba3bb467cf479e942b99b6055
-          path: uefi-fuxi
-          persist-credentials: false
-          submodules: false
-          clean: false
-
+          git write-tree >/dev/null
+          git apply --index ../build-config/survey.patch
+          test "$(git write-tree)" = "83cf14f1498e146cbe64291ff2a1ec22f05b0cd9"
+          git diff --cached --check 1402523e1f3df7336210a01d7840154684d86b8a -- package/fuxi-logdump.m package/FuxiWifiSurvey.h package/tests/fuxi_survey_host.c package/tests/fuxi_survey_stream.m scripts/build-fuxi-runtime.py porting.toml
+          echo "1d34dc96407600298e5d180aaf036ac8adc3eba56e86b7d02a7e26b629785d93  package/fuxi-logdump.m" | shasum -a 256 -c -
+          echo "734268b55e119563b3e9ebc346e0f2c75ea985788f44abb61dbf83d847849cf7  scripts/build-wifi-userspace.py" | shasum -a 256 -c -
       - name: select Xcode
         run: |
           XCODE_DEV=""
@@ -94,208 +68,70 @@ jobs:
           DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
           DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
 
-      - name: tools
-        run: |
-          if [ "${{ runner.environment }}" != "self-hosted" ]; then
-            brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang erofs-utils
-            LLVM_PREFIX=$(brew --prefix llvm)
-            LLD_PREFIX=$(brew --prefix lld)
-            BISON_PREFIX=$(brew --prefix bison)
-          else
-            LLVM_PREFIX="/usr/local/opt/llvm"
-            LLD_PREFIX="/usr/local/opt/lld"
-            BISON_PREFIX="/usr/local/opt/bison"
-          fi
-          {
-            echo "$HOME/.cargo/bin"
-            echo "$BISON_PREFIX/bin"
-          } >> "$GITHUB_PATH"
-          TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
-          mkdir -p "$TOOLCHAIN_DIR"
-          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
-            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
-          done
-          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
-          echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
-          echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
-          echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
-
-          RUST_CHANNEL="stable"
-          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
-            PARSED=$(python3 - <<'PY'
-          import tomllib
-          from pathlib import Path
-          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
-          print(tc.get('channel', 'stable'))
-          PY
-            )
-            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
-          fi
-          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
-          rustup default "$RUST_CHANNEL"
-
-          ok=1
-          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
-                   mformat mcopy ipsw unifdef zstd fsck.erofs; do
-            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
-          done
-          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
-            [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
-          done
-          [ "$ok" = 1 ]
-
       - uses: actions/checkout@v4
         with:
-          repository: UniXNU/UniXNU-sm8550-common
-          ref: 69cbd21c3b1172c7f5263ac5720302331170791c
-          path: UniXNU-sm8550-common
+          repository: UniXNU/UniXNU
+          ref: ae0b6c4f0b57503eeafd2d796ca98abb81c5342a
+          path: UniXNU
           persist-credentials: false
-      - name: merge pinned Mesa inputs into the device patch directory
-        run: |
-          python3 - <<'PY'
-          import json, shutil
-          from pathlib import Path
-          core, device = Path('UniXNU'), Path('device')
-          manifest = json.loads((core/'scripts/data/adreno-compiler-inputs.json').read_text())
-          patches = manifest['patches']
-          assert len(set(patches)) == len(patches) == 39
-          local = device/'patches/mesa/ir3-fuxi-tight-sy-icache-fastopt.patch'
-          original = local.read_bytes()
-          for name in patches:
-              assert Path(name).parent == Path('patches/mesa') and name.endswith('.patch')
-              src, dst = core/name, device/name
-              assert src.is_file() and not src.is_symlink() and not dst.is_symlink()
-              if not dst.exists():
-                  shutil.copyfile(src, dst)
-              if dst.read_bytes() != src.read_bytes():
-                  raise SystemExit(f'Mesa patch conflict: {name}')
-          assert original and local.read_bytes() == original
-          print(f'Checked {len(patches)} pinned Mesa patches and preserved the fuxi patch')
-          PY
-      - name: check dual boot configuration
+          sparse-checkout: |
+            scripts
+      - name: verify board and bounded event encoding
         working-directory: device
         run: |
-          python3 scripts/prepare-dual-ufs.py
-          test -f ../UniXNU-sm8550-common/dts/sm8550.dtsi
           python3 - <<'PY'
-          import runpy
           from pathlib import Path
-          checks=runpy.run_path('scripts/pre-push-check.py')
-          for fn in ('check_configs','check_patches','check_scripts','check_dts','check_host_tests'):
+          import runpy,subprocess
+          checks=runpy.run_path("scripts/pre-push-check.py")
+          for fn in ("check_configs","check_patches","check_scripts","check_dts","check_host_tests"):
               checks[fn]()
-          checks['check_porting_record'](Path('../UniXNU').resolve())
+          try:
+              checks["check_hygiene"]()
+          except checks["CheckFailure"] as error:
+              # Exactly two pre-existing documentation/tool paths in this pinned board.
+              old=("README_zh.md","tools/FuxiAssistant/FuxiAssistantApp.swift")
+              assert [v.strip().split(":")[0] for v in str(error).splitlines()[1:]]==list(old)
+              subprocess.run(["git","diff","--exit-code","HEAD","--",*old],check=True)
+              print("Two unchanged upstream references in docs and desktop UI")
+          checks["check_porting_record"](Path("../UniXNU").resolve())
           PY
-
-      - name: obtain pristine installation seed from the previous verified build
-        uses: actions/download-artifact@v4
-        with:
-          name: images-ios-27.0.1-24A446-v57ap-16k-12gb
-          run-id: 52911933009
-          github-token: ${{ github.token }}
-          path: previous-build
-      - name: verify and stage the unchanged 72 GiB Data seed only
-        run: |
-          python3 - <<'PY'
-          import os, hashlib
-          from pathlib import Path
-          data = Path("previous-build/runtime/data.dbr").read_bytes()
-          if hashlib.sha256(data).hexdigest() != "84ca32cc293618cad31ebe367449251dff1e1a76b141e6ebc714d3ae2aa88bf4":
-              raise SystemExit("Unexpected Data seed")
-          path = Path(os.environ["WORK_DIR"]) / "runtime/data.dbr"
-          path.parent.mkdir(parents=True, exist_ok=True)
-          with path.open("xb") as target:
-              target.write(data)
-          PY
-      - name: package
+          clang -fobjc-arc -framework Foundation -O1 package/tests/fuxi_survey_stream.m -o "$RUNNER_TEMP/stream"
+          "$RUNNER_TEMP/stream"
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -O1 -Ipackage package/tests/fuxi_survey_host.c -o "$RUNNER_TEMP/host"
+          "$RUNNER_TEMP/host" "$RUNNER_TEMP/encoded"
+          echo "7da11ff2fd58850c0010ab631d1a4dadec5fffce73fd256dd49d0ee9ba6ac26e  $RUNNER_TEMP/encoded" | shasum -a 256 -c -
+      - name: build and verify the board diagnostic component only
         working-directory: device
-        env:
-          UNIXNU_UNIQUE_CHIP_ID: '00000001'
-          UNIXNU_DATA_GIB: '72'
-          UNIXNU_IOS_AIR_CACHE: '1'
-          GITHUB_TOKEN: ${{ github.token }}
-          RAM_TARGET: 12gb
-        run: |
-          if [ -d "../$WORK_DIR/tree/build/mesa-tu-ios27" ] && [ ! -f "../$WORK_DIR/tree/build/mesa-tu-ios27.cross" ]; then
-            rm -rf "../$WORK_DIR/tree/build/mesa-tu-ios27"
-          fi
-          rm -rf "../$WORK_DIR/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837"*
-          args=(
-            --os "$OS_PROFILE"
-            --page-size 16k
-            --ram "$RAM_TARGET"
-            --unixnu ../UniXNU
-            --uefi ../uefi-fuxi
-          )
-          test -s "../$WORK_DIR/runtime/data.dbr"
-          scripts/package.sh "${args[@]}"
-
-      - name: verify boot image and embedded payload
         run: |
           python3 - <<'PY'
-          import os,sys,hashlib,json,struct,tempfile,runpy,subprocess
           from pathlib import Path
-          if not __debug__: raise SystemExit("Python assertions required")
-          work=Path(os.environ["WORK_DIR"])
-          boot=(work/"boot/boot-12gb.img").read_bytes()
-          data=(work/"runtime/data.dbr").read_bytes()
-          def sha(b): return hashlib.sha256(b).hexdigest()
-          assert boot[:8]==b'ANDROID!' and len(boot)<=201326592
-          size,ramdisk=struct.unpack_from('<II',boot,8)
-          assert ramdisk==0 and struct.unpack_from('<I',boot,40)[0]==4
-          assert len(boot)==4096+size+struct.unpack_from('<I',boot,1580)[0] and size%4096==0
-          assert boot[4152:4156]==b'ARM\x64' and struct.unpack_from('<QQQ',boot,4104)==(0,size,10)
-          fd=boot[8192:8192+0x300000]
-          assert fd[40:44]==b'_FVH' and sha(fd)==json.loads((work/'boot/boot.json').read_text())['selected_fd_sha256']
-          raw=boot[8192+len(fd):4096+size]
-          assert struct.unpack_from('<8sQII',raw)==(b'UNXNFAT1',224*2**20,2**20,224)
-          assert struct.unpack_from('<8sIIQ',data)==(b'DBRDISK1',1,4096,72*2**30)
-          h=Path('device/drivers/ShengUfs/RootLayout.h').read_text()
-          assert 'wanted[] = "unixnu"' in h and "36700159ULL" in h and "84519867ULL" in h and "fuxi GPT mirror" in h
-          payload=json.loads((work/'payload/payload.json').read_text())
-          assert payload['data_ramdisk_sha256']==sha(data)=='84ca32cc293618cad31ebe367449251dff1e1a76b141e6ebc714d3ae2aa88bf4'
-          with tempfile.TemporaryDirectory() as tmp:
-              packed=Path(tmp)/'packed'
-              fat=Path(tmp)/'payload.img'
-              packed.write_bytes(raw)
-              runpy.run_path('UniXNU/scripts/unixnu/ramdisk.py')['decode'](packed,fat,'uefi-fuxi',work/'tree')
-              assert sha(fat.read_bytes())==payload['payload_sha256']
-              def extract(name):
-                  dest=Path(tmp)/name
-                  subprocess.run(['mcopy','-i',str(fat),'::/EFI/UniXNU/Payloads/'+name,str(dest)],check=True)
-                  return dest.read_bytes()
-              kernel=extract('kernel.macho')
-              assert sha(kernel)==payload['payload_kernel_sha256']
-              assert b'no unixnu partition (fuxi 140 GiB)' in kernel and b'no userdata partition' not in kernel
-              assert b'fuxi GPT mirror' in kernel and b'fuxi userdata boundary' in kernel
-              assert extract('scratch-data.img')==data
-          report=dict(boot=sha(boot),data=sha(data),kernel=sha(kernel),fd=sha(fd),payload=payload['payload_sha256'],source=os.environ['GITHUB_SHA'],ram_gb=12,data_gib=72,hardware_tested=False,unixnu_blocks=36700159,userdata_blocks=84519867,check_backup_gpt=True)
+          import hashlib, json, os, plistlib, re, subprocess, types
+          DEVICE=Path.cwd()
+          out=DEVICE/"out"
+          (out/"bin").mkdir(parents=True)
+          (out/"daemons").mkdir()
+          args=types.SimpleNamespace(pagesize=16384)
+          macos=False
+          script=(DEVICE/"scripts/build-wifi-userspace.py").read_text()
+          segment=script[script.index("    if not macos and (DEVICE / 'package/fuxi-logdump.m')"):script.index("    files = [")]
+          exec("if True:\n"+segment)
+          detail=subprocess.check_output(["codesign","-d","--verbose=4",str(logdump_bin)],stderr=subprocess.STDOUT,text=True)
+          assert "Identifier=org.unixnu.fuxi.logdump" in detail and "Page size=16384" in detail
+          cdhash=re.search(r"^CDHash=([0-9a-f]{40})$",detail,re.M)[1]
+          ent=plistlib.loads(subprocess.check_output(["codesign","-d","--entitlements","-",str(logdump_bin)]))
+          assert ent==plistlib.loads(logdump_ent.read_bytes())
+          raw=logdump_bin.read_bytes()
+          assert b"fxw34=1" in raw and b"hw.unixnu_console_log" in raw and b"FXLOG" not in raw
+          report=dict(source=os.environ['GITHUB_SHA'],sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),cdhash=cdhash,entitlements=ent,hardware_verified=False)
           print(json.dumps(report))
-          (work/'boot/verification.json').write_text(json.dumps(report,indent=2))
-          (work/'boot/SHA256SUMS').write_text(sha(boot)+'  boot-12gb.img\n'+sha(data)+'  ../runtime/data.dbr\n')
-
+          (out/"build.json").write_text(json.dumps(report,indent=2))
           PY
-
-      - name: images
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: images-ios-27.0.1-24A446-v57ap-16k-12gb
-          retention-days: 7
+          name: fuxi-survey34
+          path: |
+            device/out/bin/fuxi-logdump
+            device/out/build.json
+            device/out/daemons/org.unixnu.fuxi.logdump.plist
           if-no-files-found: error
-          path: |
-            ${{ env.WORK_DIR }}/boot/boot-12gb.img
-            ${{ env.WORK_DIR }}/boot/SHA256SUMS
-            ${{ env.WORK_DIR }}/package.manifest.json
-            ${{ env.WORK_DIR }}/runtime/data.dbr
-            ${{ env.WORK_DIR }}/boot/verification.json
-
-      - name: failure logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: failure-logs-fuxi-${{ github.run_id }}
-          retention-days: 3
-          if-no-files-found: ignore
-          path: |
-            ${{ env.WORK_DIR }}/logs/**
-            ${{ env.WORK_DIR }}/runtime/*.json
-            UniXNU/build/**/build-report.json
+          retention-days: 7
