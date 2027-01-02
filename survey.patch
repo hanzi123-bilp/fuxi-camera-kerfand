@@ -1,9 +1,9 @@
 diff --git a/package/FuxiWifiSurvey.h b/package/FuxiWifiSurvey.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1cd58ad88b9fdcd7e284521bd8da8835ec1c8859
+index 0000000000000000000000000000000000000000..b9f56586a563552b10d4da6489ef43f2d588c739
 --- /dev/null
 +++ b/package/FuxiWifiSurvey.h
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,191 @@
 +// SPDX-License-Identifier: MIT
 +// Bounded Wi-Fi diagnostics. No text, identifiers or addresses in the wire format.
 +#pragma once
@@ -11,32 +11,38 @@ index 0000000000000000000000000000000000000000..1cd58ad88b9fdcd7e284521bd8da8835
 +#include <stddef.h>
 +#include <string.h>
 +#include <stdbool.h>
-+enum { S34_RUN=0, S34_SEC, S34_OPEN, S34_SEEN, S34_TEXT, S34_SKIP,
-+       S34_AUTO, S34_JOIN, S34_ASSOC, S34_CAND, S34_AUTH, S34_POLICY,
-+       S34_SIGNAL, S34_UNSUP, S34_TIMEOUT, S34_FAIL, S34_GOOD, S34_USER,
-+       S34_NET, S34_EN, S34_UP, S34_RX, S34_TX, S34_CELL, S34_CRX, S34_CTX,
-+       S34_OTHER, S34_ORX, S34_OTX, S34_REBASE, S34_SENDERR, S34_EVENTS,
-+       S34_LAST, S34_END, S34_DROPS, S34_ATT, S34_HIST, S34_MAN=S34_HIST+12,
-+       S34_INET=S34_MAN+3, S34_LAST_IP, S34_PEAK, S34_CPEAK, S34_OPEAK, S34_WORDS };
-+enum { B34_AUTO=1, B34_JOIN=2, B34_ASSOC=4, B34_CAND=8, B34_AUTH=16,
-+       B34_POLICY=32, B34_SIGNAL=64, B34_UNSUP=128, B34_TIMEOUT=256,
-+       B34_FAIL=512, B34_GOOD=1024, B34_USER=2048 };
-+typedef struct { uint32_t w[S34_WORDS]; } Count34;
-+typedef struct { uint32_t rx,tx; bool seen; } Base34;
-+static inline uint32_t sum34(uint32_t a,uint32_t b) {
++enum { S36_RUN=0, S36_SEC, S36_OPEN, S36_SEEN, S36_TEXT, S36_SKIP,
++       S36_AUTO, S36_JOIN, S36_ASSOC, S36_CAND, S36_AUTH, S36_POLICY,
++       S36_SIGNAL, S36_UNSUP, S36_TIMEOUT, S36_FAIL, S36_GOOD, S36_USER,
++       S36_NET, S36_EN, S36_UP, S36_RX, S36_TX, S36_CELL, S36_CRX, S36_CTX,
++       S36_STORES, S36_SECRETS, S36_PROTOS, S36_REBASE, S36_SENDERR, S36_EVENTS,
++       S36_LAST, S36_END, S36_CUT, S36_ATT, S36_HIST, S36_MAN=S36_HIST+12,
++       S36_INET=S36_MAN+3, S36_LAST_IP, S36_PEAK, S36_CPEAK, S36_ANCHOR, S36_WORDS };
++enum { B36_AUTO=1, B36_JOIN=2, B36_ASSOC=4, B36_CAND=8, B36_AUTH=16,
++       B36_POLICY=32, B36_SIGNAL=64, B36_UNSUP=128, B36_TIMEOUT=256,
++       B36_FAIL=512, B36_GOOD=1024, B36_USER=2048, B36_STORE=4096,
++       B36_SECRET=8192, B36_PROTO=16384, B36_IO=32768, B36_OS=65536, B36_CW=131072,
++       B36_POSIX=262144, B36_DOMAIN=B36_OS|B36_CW|B36_POSIX };
++enum { S36_NEAR=S36_HIST, S36_KEY=S36_HIST+3, S36_SECURE=S36_HIST+6, S36_REQ=S36_HIST+9 };
++typedef struct { uint32_t w[S36_WORDS]; uint32_t recent[3][3]; } Count36;
++typedef struct { uint32_t rx,tx; bool seen; } Base36;
++static inline uint32_t sum36(uint32_t a,uint32_t b) {
 +    return b>9999999u-a?9999999u:a+b;
 +}
-+static inline void net34(Count34 *c, Base34 *b, uint32_t i, uint32_t rx, uint32_t tx) {
-+    if(b->seen && (rx<b->rx || tx<b->tx)) c->w[S34_REBASE]++;
++static inline void net36(Count36 *c, Base36 *b, uint32_t i, uint32_t rx, uint32_t tx) {
++    if(b->seen && (rx<b->rx || tx<b->tx)) c->w[S36_REBASE]++;
 +    else if(b->seen) {
-+        c->w[i]=sum34(c->w[i],rx-b->rx);
-+        c->w[i+1]=sum34(c->w[i+1],tx-b->tx);
++        c->w[i]=sum36(c->w[i],rx-b->rx);
++        c->w[i+1]=sum36(c->w[i+1],tx-b->tx);
 +    }
 +    b->seen=true; b->rx=rx; b->tx=tx;
 +}
-+// Codes are matched as literals only. A message cannot supply an arbitrary number.
-+static inline int code34(const char *s) {
-+    static const char *const key[]={"code=","code: ","error=","error: ","errno=","status=","result=","err=","reason="};
++// Only known error literals after a named field. No arbitrary numeric conversion.
++static inline bool word36(char c){
++    return (c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_';
++}
++static inline int code36(const char *s) {
++    static const char *const key[]={"code","error","errno","osstatus","status","result","err","reason"};
 +    static const struct {const char *token;int v;} allowed[]={
 +        {"-3900",-3900},{"-3901",-3901},{"-3902",-3902},{"-3903",-3903},
 +        {"-3904",-3904},{"-3905",-3905},{"-3906",-3906},{"-3907",-3907},
@@ -44,22 +50,65 @@ index 0000000000000000000000000000000000000000..1cd58ad88b9fdcd7e284521bd8da8835
 +        {"-3912",-3912},{"-3913",-3913},{"-3914",-3914},{"-3915",-3915},
 +        {"-3916",-3916},{"-3917",-3917},{"-3918",-3918},{"-3919",-3919},
 +        {"-3920",-3920},{"-3930",-3930},{"-3950",-3950},{"-50",-50},
-+        {"-25300",-25300},{"-25308",-25308},{"-25293",-25293},
++        {"-25291",-25291},{"-25299",-25299},{"-25320",-25320},{"-34018",-34018},{"-25300",-25300},{"-25308",-25308},{"-25293",-25293},
 +        {"-1",-1},{"1",1},{"2",2},{"5",5},{"6",6},{"8",8},{"12",12},{"13",13},
 +        {"16",16},{"19",19},{"22",22},{"35",35},{"45",45},{"50",50},{"51",51},
 +        {"60",60},{"61",61},{"64",64},{"65",65},{"80",80},{"89",89},{"102",102}};
 +    for(size_t i=0;i<sizeof key/sizeof *key;i++) {
-+        const char *q=strstr(s,key[i]);
-+        if(!q || (q!=s && ((q[-1]>='a'&&q[-1]<='z') || (q[-1]>='0'&&q[-1]<='9'))))continue;
-+        q+=strlen(key[i]);
-+        for(size_t j=0;j<sizeof allowed/sizeof *allowed;j++) {
-+            const size_t n=strlen(allowed[j].token);
-+            if(!strncmp(q,allowed[j].token,n) && (!q[n] || strchr(" \t,;})]\r\n",q[n])))return allowed[j].v;
++        const size_t m=strlen(key[i]);
++        for(const char *q=s;(q=strstr(q,key[i]))!=NULL;q+=m){
++            if((q!=s&&word36(q[-1]))||word36(q[m]))continue;
++            const char *p=q+m;
++            while(*p==' '||*p=='\t')p++;
++            bool sep=*p=='='||*p==':';
++            if(sep)p++;
++            while(*p==' '||*p=='\t')p++;
++            const char close=*p=='('?')':*p=='['?']':0;
++            if(!sep&&!close)continue;
++            if(close){p++;while(*p==' '||*p=='\t')p++;}
++            if(!(*p=='-'||(*p>='0'&&*p<='9')))continue;
++            for(size_t j=0;j<sizeof allowed/sizeof *allowed;j++) {
++                const size_t n=strlen(allowed[j].token);
++                if(strncmp(p,allowed[j].token,n))continue;
++                const char *end=p+n;
++                if(close){
++                    while(*end==' '||*end=='\t')end++;
++                    if(*end!=close)continue;
++                    end++;
++                }
++                if(!*end||strchr(" \t,;})]\r\n",*end))return allowed[j].v;
++            }
 +        }
 +    }
 +    return 0;
 +}
-+static inline void note34(Count34 *c,const char *s,uint32_t sec) {
++static inline bool positive36(const char *s,const char *tag){
++    const size_t n=strlen(tag);
++    for(const char *p=s;(p=strstr(p,tag))!=NULL;p+=n){
++        if((p!=s&&word36(p[-1]))||word36(p[n]))continue;
++        const char *v=p+n;
++        while(*v==' '||*v=='\t')v++;
++        if(*v!='='&&*v!=':')return true;
++        v++;
++        while(*v==' '||*v=='\t')v++;
++        if((*v=='1'&&!word36(v[1]))||(!strncmp(v,"true",4)&&!word36(v[4]))||
++           (!strncmp(v,"yes",3)&&!word36(v[3])))return true;
++    }
++    return false;
++}
++static inline uint32_t rank36(uint32_t f,uint32_t code) {
++    if(!f)return 0;
++    return 1u+128u*!!(f&B36_USER)+64u*!!code+32u*!!(f&(B36_JOIN|B36_ASSOC))+
++        16u*!!(f&B36_STORE)+8u*!!(f&(B36_SECRET|B36_PROTO|B36_UNSUP))+
++        4u*!!(f&(B36_CAND|B36_IO))+2u*!!(f&B36_DOMAIN)+!!(f&B36_POLICY);
++}
++static inline void best36(uint32_t *out,uint32_t t,uint32_t mask,uint32_t code){
++    if(rank36(mask,code)<rank36(out[1],out[2]))return;
++    out[0]=t;out[1]=mask;out[2]=code;
++}
++// Explicit manual failure, an independent nearby event, and category-specific
++// evidence survive later auto-join chatter. Time proximity never confers USER.
++static inline void note36(Count36 *c,const char *s,uint32_t sec) {
 +    char text[2049];
 +    size_t n=0;
 +    for(;n<sizeof text-1 && s[n];n++) {
@@ -67,46 +116,68 @@ index 0000000000000000000000000000000000000000..1cd58ad88b9fdcd7e284521bd8da8835
 +        text[n]=(char)((a>='A'&&a<='Z')?a+32:a);
 +    }
 +    text[n]=0;
-+    // Do not turn a partial numeric token at the cut-off into a valid code.
 +    const bool truncated=n==sizeof text-1;
-+    uint32_t f=0;
-+#define HAS34(x) (strstr(text,x)!=NULL)
-+    if(HAS34("autojoin")||HAS34("auto join")||HAS34("auto-join"))f|=B34_AUTO;
-+    if(HAS34("join") && !(f&B34_AUTO))f|=B34_JOIN;
-+    if(HAS34("assoc")&&!HAS34("disassoc"))f|=B34_ASSOC;
-+    if(HAS34("candidate")||HAS34("selection")||HAS34("eligible"))f|=B34_CAND;
-+    if(HAS34("auth")||HAS34("keychain")||HAS34("credential")||HAS34("password")||HAS34("security")||HAS34("sae")||HAS34("rsn"))f|=B34_AUTH;
-+    if(HAS34("policy")||HAS34("restrict")||HAS34("not allowed")||HAS34("denied")||HAS34("disabled"))f|=B34_POLICY;
-+    if(HAS34("threshold")||HAS34("rssi")||HAS34("weak signal"))f|=B34_SIGNAL;
-+    if(HAS34("unsupported")||HAS34("not supported")||HAS34("not compatible"))f|=B34_UNSUP;
-+    if(HAS34("timed out")||HAS34("timeout"))f|=B34_TIMEOUT;
-+    if(HAS34("userinitiated")||HAS34("user initiated")||HAS34("user-initiated")||HAS34("manual join")||HAS34("manualjoin"))f|=B34_USER;
-+    if(!(f&(B34_AUTO|B34_JOIN|B34_ASSOC|B34_CAND|B34_AUTH|B34_USER)))return;
-+    const int code=truncated?0:code34(text);
-+    const bool negative=HAS34("not successful")||HAS34("unsuccessful")||HAS34("not allowed");
-+    const bool failWord=HAS34("fail")&&!HAS34("failed=0")&&!HAS34("failure=0")&&!HAS34("failures=0")&&!HAS34("failed: 0");
-+    if(negative||failWord||HAS34("unable to")||HAS34("reject")||HAS34("denied")||
-+       HAS34("no candidate")||HAS34("not eligible")||HAS34("cannot")||HAS34("could not")||
-+       HAS34("no matching")||HAS34("invalid")||HAS34("incompatible")||HAS34("below minimum")||
-+       (f&B34_UNSUP)||(code && (HAS34("error")||HAS34("errno")||HAS34("err=")))||
-+       HAS34("timed out"))f|=B34_FAIL;
-+    if(!(f&B34_FAIL)&&(HAS34("succeeded")||HAS34("successful")||HAS34("join success")||HAS34("did associate")))f|=B34_GOOD;
-+#undef HAS34
 +    uint32_t *w=c->w;
-+    for(unsigned i=0;i<12;i++)if(f&(1u<<i))w[S34_AUTO+i]++;
-+    w[S34_LAST]=sec;
-+    if(!(f&B34_FAIL))return;
-+    if(f&B34_USER){
-+        w[S34_MAN]=sec;w[S34_MAN+1]=f;w[S34_MAN+2]=(uint32_t)code;
++    if(truncated)w[S36_CUT]++;
++    uint32_t f=0;
++#define HAS36(x) (strstr(text,x)!=NULL)
++    if(HAS36("autojoin")||HAS36("auto join")||HAS36("auto-join"))f|=B36_AUTO;
++    if(HAS36("join")&&!(f&B36_AUTO))f|=B36_JOIN;
++    if(HAS36("assoc")&&!HAS36("disassoc"))f|=B36_ASSOC;
++    if(HAS36("candidate")||HAS36("selection")||HAS36("eligible")||HAS36("no matching")||HAS36("no suitable"))f|=B36_CAND;
++    if(HAS36("keychain")||HAS36("securityd")||HAS36("secitem")||HAS36("errsec")||HAS36("keybag"))f|=B36_STORE;
++    if(HAS36("credential")||HAS36("password")||HAS36("passphrase")||HAS36("passcode"))f|=B36_SECRET;
++    if(HAS36("wpa")||HAS36("rsn")||HAS36("sae")||HAS36("cipher")||HAS36("akm")||HAS36("pmf")||HAS36("802.1x")||HAS36("security type"))f|=B36_PROTO;
++    if(HAS36("auth")||HAS36("security")||(f&(B36_STORE|B36_SECRET|B36_PROTO)))f|=B36_AUTH;
++    if(HAS36("policy")||HAS36("restrict")||HAS36("not allowed")||HAS36("denied")||HAS36("disabled"))f|=B36_POLICY;
++    if(HAS36("threshold")||HAS36("rssi")||HAS36("weak signal"))f|=B36_SIGNAL;
++    if(HAS36("unsupported")||HAS36("not supported")||HAS36("not compatible"))f|=B36_UNSUP;
++    if(HAS36("timed out")||HAS36("timeout"))f|=B36_TIMEOUT;
++    if(HAS36("apple80211")||HAS36("ioctl")||HAS36("driver"))f|=B36_IO;
++    if(HAS36("nsosstatuserrordomain")||HAS36("osstatus"))f|=B36_OS;
++    if(HAS36("cwerrordomain")||HAS36("wferrordomain")||HAS36("wifimanagererrordomain")||HAS36("corewifierrordomain"))f|=B36_CW;
++    if(HAS36("nsposixerrordomain"))f|=B36_POSIX;
++    if(positive36(text,"userinitiated")||positive36(text,"user initiated")||positive36(text,"user-initiated")||
++       positive36(text,"user_initiated")||positive36(text,"manual join")||positive36(text,"manualjoin")||
++       positive36(text,"user requested join")||positive36(text,"join by user")||positive36(text,"user selected network"))f|=B36_USER;
++    if(!(f&(B36_AUTO|B36_JOIN|B36_ASSOC|B36_CAND|B36_AUTH|B36_USER|B36_DOMAIN|B36_IO|B36_UNSUP)))return;
++    const int code=truncated?0:code36(text);
++    const bool negative=HAS36("not successful")||HAS36("unsuccessful")||HAS36("not allowed");
++    const bool failWord=HAS36("fail")&&!HAS36("failed=0")&&!HAS36("failure=0")&&!HAS36("failures=0")&&!HAS36("failed: 0");
++    if(negative||failWord||HAS36("unable to")||HAS36("reject")||HAS36("denied")||
++       HAS36("no candidate")||HAS36("not eligible")||HAS36("cannot")||HAS36("could not")||
++       HAS36("no matching")||HAS36("no suitable")||HAS36("invalid")||HAS36("incompatible")||
++       HAS36("not found")||HAS36("incorrect")||HAS36("below minimum")||HAS36("timed out")||
++       (f&B36_UNSUP)||code<0||(code&&(f&B36_DOMAIN||HAS36("error")||HAS36("errno")||HAS36("err="))))f|=B36_FAIL;
++    if(!(f&B36_FAIL)&&(HAS36("succeeded")||HAS36("successful")||HAS36("join success")||HAS36("did associate")))f|=B36_GOOD;
++#undef HAS36
++    for(unsigned i=0;i<12;i++)if(f&(1u<<i))w[S36_AUTO+i]++;
++    w[S36_LAST]=sec;
++    if(f&B36_STORE)w[S36_STORES]++;
++    if(f&B36_SECRET)w[S36_SECRETS]++;
++    if(f&B36_PROTO)w[S36_PROTOS]++;
++    if(f&B36_USER){
++        w[S36_ANCHOR]=sec;
++        for(unsigned i=0;i<3;i++){
++            uint32_t *a=c->recent[i];
++            if(a[1]&&sec>=a[0]&&sec-a[0]<=2u)best36(w+S36_NEAR,a[0],a[1],a[2]);
++        }
 +    }
-+    // Keep explicitly automatic events separate. The other group also contains background events.
-+    unsigned base=S34_HIST+((f&B34_AUTO)&&!(f&B34_USER)?6:0);
-+    if(w[base]==sec && w[base+1]==f && w[base+2]==(uint32_t)code)return;
-+    memmove(w+base+3,w+base,3*sizeof(*w));
-+    w[base]=sec;w[base+1]=f;w[base+2]=(uint32_t)code;
-+    w[S34_EVENTS]++;
++    if(!(f&B36_FAIL))return;
++    w[S36_EVENTS]++;
++    if(f&B36_USER)best36(w+S36_MAN,sec,f,(uint32_t)code);
++    if(f&B36_AUTO)return;
++    if(f&(B36_STORE|B36_SECRET))best36(w+S36_KEY,sec,f,(uint32_t)code);
++    if(f&(B36_CAND|B36_PROTO|B36_UNSUP))best36(w+S36_SECURE,sec,f,(uint32_t)code);
++    if((f&(B36_JOIN|B36_ASSOC|B36_IO))||code)best36(w+S36_REQ,sec,f,(uint32_t)code);
++    if(f&B36_USER)return;
++    uint32_t *slot=c->recent[sec%3];
++    if(slot[0]!=sec)memset(slot,0,3*sizeof(uint32_t));
++    best36(slot,sec,f,(uint32_t)code);
++    if(w[S36_USER]&&sec>=w[S36_ANCHOR]&&sec-w[S36_ANCHOR]<=4u)
++        best36(w+S36_NEAR,sec,f,(uint32_t)code);
 +}
-+static inline uint32_t checksum34(const char *s,size_t n) {
++static inline uint32_t checksum36(const char *s,size_t n) {
 +    uint32_t a=~0u;
 +    for(size_t i=0;i<n;i++){
 +        a^=(uint8_t)s[i];
@@ -114,18 +185,18 @@ index 0000000000000000000000000000000000000000..1cd58ad88b9fdcd7e284521bd8da8835
 +    }
 +    return ~a;
 +}
-+static inline void digits34(char *s,uint32_t v) {
++static inline void digits36(char *s,uint32_t v) {
 +    for(unsigned n=8;n;n--,v>>=4)s[n-1]="0123456789ABCDEF"[v&15];
 +}
-+enum { S34_MARK=7, S34_DATA=S34_MARK+8*S34_WORDS, S34_LEN=S34_DATA+8 };
-+static inline void encode34(char *s,const Count34 *c) {
-+    memcpy(s,"FXW34A:",S34_MARK);
-+    for(unsigned i=0;i<S34_WORDS;i++)digits34(s+S34_MARK+i*8,c->w[i]);
-+    digits34(s+S34_DATA,checksum34(s,S34_DATA));
-+    s[S34_LEN]=0;
++enum { S36_MARK=7, S36_DATA=S36_MARK+8*S36_WORDS, S36_LEN=S36_DATA+8 };
++static inline void encode36(char *s,const Count36 *c) {
++    memcpy(s,"FXW36A:",S36_MARK);
++    for(unsigned i=0;i<S36_WORDS;i++)digits36(s+S36_MARK+i*8,c->w[i]);
++    digits36(s+S36_DATA,checksum36(s,S36_DATA));
++    s[S36_LEN]=0;
 +}
 diff --git a/package/fuxi-logdump.m b/package/fuxi-logdump.m
-index 5dda18649bcc18f87c2dfe243361326586f2c8f2..142d0fb014df25c4698e172a3c642dcb1e4376ab 100644
+index 5dda18649bcc18f87c2dfe243361326586f2c8f2..120347ea8094b8cb484345084e9dbea1832050ea 100644
 --- a/package/fuxi-logdump.m
 +++ b/package/fuxi-logdump.m
 @@ -1,10 +1,3 @@
@@ -305,7 +376,7 @@ index 5dda18649bcc18f87c2dfe243361326586f2c8f2..142d0fb014df25c4698e172a3c642dcb
 -}
 -
  static void fuxiRestorePersistedSettings(void)
-@@ -225,90 +68,186 @@ static void fuxiRestorePersistedSettings(void)
+@@ -225,90 +68,183 @@ static void fuxiRestorePersistedSettings(void)
  
 -int main(void)
 -{
@@ -395,20 +466,20 @@ index 5dda18649bcc18f87c2dfe243361326586f2c8f2..142d0fb014df25c4698e172a3c642dcb
 +#include <stdlib.h>
 +#include "FuxiWifiSurvey.h"
 +
-+static Count34 counts34;
-+static pthread_mutex_t lock34=PTHREAD_MUTEX_INITIALIZER;
-+static double epoch34;
-+static Base34 bases34[21];
++static Count36 counts36;
++static pthread_mutex_t lock36=PTHREAD_MUTEX_INITIALIZER;
++static double epoch36;
++static Base36 bases36[11];
 +
-+static bool gate34(void) {
++static bool gate36(void) {
 +    char args[4096]={0};
 +    size_t size=sizeof(args)-1;
 +    if(sysctlbyname("kern.bootargs",args,&size,NULL,0))return false;
-+    const char *flag="fxw34=1";
++    const char *flag="fxw36=1";
 +    char *p=strstr(args,flag);
 +    return p && (p==args || p[-1]==' ') && (!p[7] || p[7]==' ');
 +}
-+static pid_t target34(void) {
++static pid_t target36(void) {
 +    // Same process metadata interface as the board tools. Only keep an exact wifid match.
 +    int mib[4]={CTL_KERN,KERN_PROC,KERN_PROC_ALL,0};
 +    size_t n=0;
@@ -428,75 +499,75 @@ index 5dda18649bcc18f87c2dfe243361326586f2c8f2..142d0fb014df25c4698e172a3c642dcb
 +    free(p);
 +    return pid>1?pid:0;
 +}
-+static unsigned group34(const char *name) {
++static unsigned group36(const char *name) {
 +    if(!strcmp(name,"en0"))return 0;
 +    if(!strncmp(name,"pdp_ip",6)&&name[6]>='0'&&name[6]<='9'&&!name[7])return 1u+(name[6]-'0');
-+    if(!strncmp(name,"en",2)&&name[2]>='1'&&name[2]<='9'&&!name[3])return 11u+(name[2]-'1');
 +    return 20;
 +}
-+static void interfaces34(unsigned sec) {
++static void interfaces36(unsigned sec) {
 +    struct ifaddrs *list=NULL;
 +    if(getifaddrs(&list))return;
-+    bool seen[21]={0},ipv4=false;
-+    pthread_mutex_lock(&lock34);
-+    counts34.w[S34_NET]++;
-+    const unsigned index[3]={S34_RX,S34_CRX,S34_ORX};
-+    const uint32_t before[3]={counts34.w[S34_RX],counts34.w[S34_CRX],counts34.w[S34_ORX]};
++    bool seen[11]={0},ipv4=false;
++    pthread_mutex_lock(&lock36);
++    counts36.w[S36_NET]++;
++    const unsigned index[2]={S36_RX,S36_CRX};
++    const uint32_t before[2]={counts36.w[S36_RX],counts36.w[S36_CRX]};
 +    for(struct ifaddrs *p=list;p;p=p->ifa_next) {
 +        if(!p->ifa_addr||!p->ifa_name)continue;
 +        if(p->ifa_addr->sa_family==AF_INET && !strcmp(p->ifa_name,"en0"))ipv4=true;
 +        if(p->ifa_addr->sa_family!=AF_LINK||!p->ifa_data)continue;
-+        unsigned i=group34(p->ifa_name);
-+        if(i>=20||seen[i])continue;
++        unsigned i=group36(p->ifa_name);
++        if(i>=11||seen[i])continue;
 +        seen[i]=true;
 +        const struct if_data *v=(const struct if_data *)p->ifa_data;
-+        unsigned k=i==0?S34_RX:(i<=10?S34_CRX:S34_ORX);
-+        if(i)counts34.w[k-1]++;
++        unsigned k=i==0?S36_RX:S36_CRX;
++        if(i)counts36.w[k-1]++;
 +        else{
-+            counts34.w[S34_EN]++;
-+            if((p->ifa_flags&IFF_RUNNING)!=0)counts34.w[S34_UP]++;
++            counts36.w[S36_EN]++;
++            if((p->ifa_flags&IFF_RUNNING)!=0)counts36.w[S36_UP]++;
 +        }
-+        net34(&counts34,&bases34[i],k,v->ifi_ipackets,v->ifi_opackets);
++        net36(&counts36,&bases36[i],k,v->ifi_ipackets,v->ifi_opackets);
 +    }
-+    if(ipv4){counts34.w[S34_INET]++;counts34.w[S34_LAST_IP]=sec;}
-+    for(unsigned j=0;j<3;j++){
-+        const unsigned delta=counts34.w[index[j]]-before[j];
-+        if(delta>counts34.w[S34_PEAK+j])counts34.w[S34_PEAK+j]=delta;
++    if(ipv4){counts36.w[S36_INET]++;counts36.w[S36_LAST_IP]=sec;}
++    for(unsigned j=0;j<2;j++){
++        const unsigned delta=counts36.w[index[j]]-before[j];
++        if(delta>counts36.w[S36_PEAK+j])counts36.w[S36_PEAK+j]=delta;
 +    }
-+    pthread_mutex_unlock(&lock34);
++    pthread_mutex_unlock(&lock36);
 +    freeifaddrs(list);
 +}
-+static void send34(unsigned sec,bool end) {
-+    char line[S34_LEN+1];
-+    pthread_mutex_lock(&lock34);
-+    counts34.w[S34_SEC]=sec;
-+    counts34.w[S34_RUN]++;
-+    counts34.w[S34_END]=end?1:0;
-+    Count34 snap=counts34;
-+    pthread_mutex_unlock(&lock34);
-+    encode34(line,&snap);
-+    if(sysctlbyname("hw.unixnu_console_log",NULL,NULL,line,S34_LEN)){
-+        pthread_mutex_lock(&lock34);
-+        ++counts34.w[S34_SENDERR];
-+        pthread_mutex_unlock(&lock34);
++static void send36(unsigned sec,bool end) {
++    char line[S36_LEN+1];
++    pthread_mutex_lock(&lock36);
++    if(sec<counts36.w[S36_LAST])sec=counts36.w[S36_LAST];
++    counts36.w[S36_SEC]=sec;
++    counts36.w[S36_RUN]++;
++    counts36.w[S36_END]=end?1:0;
++    Count36 snap=counts36;
++    pthread_mutex_unlock(&lock36);
++    encode36(line,&snap);
++    if(sysctlbyname("hw.unixnu_console_log",NULL,NULL,line,S36_LEN)){
++        pthread_mutex_lock(&lock36);
++        ++counts36.w[S36_SENDERR];
++        pthread_mutex_unlock(&lock36);
 +    }
 +}
-+static void setOpen34(unsigned status){
-+    pthread_mutex_lock(&lock34);
-+    counts34.w[S34_OPEN]=status;
-+    pthread_mutex_unlock(&lock34);
++static void setOpen36(unsigned status){
++    pthread_mutex_lock(&lock36);
++    counts36.w[S36_OPEN]=status;
++    pthread_mutex_unlock(&lock36);
 +}
-+static bool subscribe34(void *ls,pid_t pid) {
++static bool subscribe36(void *ls,pid_t pid) {
 +    if(pid<=1)return false;
 +    void *(*streamFor)(pid_t,uint32_t,fx_stream_block)=ls?dlsym(ls,"os_activity_stream_for_pid"):NULL;
 +    void (*resume)(void *)=ls?dlsym(ls,"os_activity_stream_resume"):NULL;
 +    char *(*format)(void *)=ls?dlsym(ls,"os_log_copy_formatted_message"):NULL;
-+    if(!streamFor||!resume||!format){setOpen34(2);return false;}
++    if(!streamFor||!resume||!format){setOpen36(2);return false;}
 +    void *stream=streamFor(pid,0,^bool(fx_stream_entry *entry,int error) {
-+        const double elapsed=now()-epoch34;
++        const double elapsed=now()-epoch36;
 +        if(elapsed<0||elapsed>=600)return false;
 +        if(error||!entry){
-+            pthread_mutex_lock(&lock34);counts34.w[S34_SKIP]++;pthread_mutex_unlock(&lock34);
++            pthread_mutex_lock(&lock36);counts36.w[S36_SKIP]++;pthread_mutex_unlock(&lock36);
              return true;
 -        });
 -        fxlog("FXLOG stream %s", stream ? "open" : "failed");
@@ -508,12 +579,8 @@ index 5dda18649bcc18f87c2dfe243361326586f2c8f2..142d0fb014df25c4698e172a3c642dcb
          }
 +        if(entry->pid!=pid || (entry->type!=0x400&&entry->type!=0x480))return true;
 +        const unsigned sec=(unsigned)elapsed;
-+        static unsigned prev,quota;
-+        pthread_mutex_lock(&lock34);
-+        counts34.w[S34_SEEN]++;
-+        if(prev!=sec){prev=sec;quota=0;}
-+        if(++quota>80){counts34.w[S34_DROPS]++;pthread_mutex_unlock(&lock34);return true;}
-+        pthread_mutex_unlock(&lock34);
++        // Classify all eligible entries during the bounded session. No per-second
++        // cutoff before manual requests. Only the fixed summary is persisted.
 +        // Exact 24A446 layout only. Check the image path in this process via
 +        // a bounded copy before asking LoggingSupport to format its own message.
 +        uint64_t ptr=0;
@@ -528,46 +595,47 @@ index 5dda18649bcc18f87c2dfe243361326586f2c8f2..142d0fb014df25c4698e172a3c642dcb
 +           readSize==sizeof path && !memcmp(path,expected,sizeof path)){
 +            text=format((uint8_t *)entry+52);
 +        }
-+        pthread_mutex_lock(&lock34);
-+        if(text){counts34.w[S34_TEXT]++;note34(&counts34,text,sec);}
-+        else counts34.w[S34_SKIP]++;
-+        pthread_mutex_unlock(&lock34);
++        pthread_mutex_lock(&lock36);
++        counts36.w[S36_SEEN]++;
++        if(text){counts36.w[S36_TEXT]++;note36(&counts36,text,sec);}
++        else counts36.w[S36_SKIP]++;
++        pthread_mutex_unlock(&lock36);
 +        free(text);
 +        return true;
 +    });
-+    if(!stream){setOpen34(3);return false;}
-+    setOpen34(4);resume(stream);return true;
++    if(!stream){setOpen36(3);return false;}
++    setOpen36(4);resume(stream);return true;
 +}
-+static int run34(void) {
++static int run36(void) {
 +    // The device counter may already be nonzero at launch. Measure elapsed time.
-+    if(!gate34()){
++    if(!gate36()){
 +        sleep(5);fuxiRestorePersistedSettings();
 +        sleep(10);fuxiRestorePersistedSettings();
 +        return 0;
 +    }
-+    epoch34=now();
-+    if(epoch34<0){sleep(5);fuxiRestorePersistedSettings();sleep(10);fuxiRestorePersistedSettings();return 0;}
++    epoch36=now();
++    if(epoch36<0){sleep(5);fuxiRestorePersistedSettings();sleep(10);fuxiRestorePersistedSettings();return 0;}
 +    void *ls=dlopen("/System/Library/PrivateFrameworks/LoggingSupport.framework/LoggingSupport",RTLD_NOW);
 +    unsigned saved=0,last=0;
 +    bool started=false;
 +    for(unsigned i=0;i<600;i++){
-+        double elapsed=now()-epoch34;
++        double elapsed=now()-epoch36;
 +        if(elapsed<0||elapsed>=600)break;
 +        const unsigned sec=(unsigned)elapsed;
 +        if(!saved&&elapsed>=5){fuxiRestorePersistedSettings();saved=1;}
 +        if(saved==1&&elapsed>=15){fuxiRestorePersistedSettings();saved=2;}
-+        interfaces34(sec);
++        interfaces36(sec);
 +        if(!started && i%3==0){
-+            pthread_mutex_lock(&lock34);counts34.w[S34_ATT]++;pthread_mutex_unlock(&lock34);
-+            pid_t pid=target34();
-+            if(pid)started=subscribe34(ls,pid);
-+            else setOpen34(1);
++            pthread_mutex_lock(&lock36);counts36.w[S36_ATT]++;pthread_mutex_unlock(&lock36);
++            pid_t pid=target36();
++            if(pid)started=subscribe36(ls,pid);
++            else setOpen36(1);
 +        }
-+        if(!i || sec>=last+3){send34(sec,false);last=sec;}
++        if(!i || sec>=last+3){send36(sec,false);last=sec;}
 +        sleep(1);
 +    }
-+    double elapsed=now()-epoch34;
-+    send34(elapsed>600?600u:(elapsed<0?0u:(unsigned)elapsed),true);
++    double elapsed=now()-epoch36;
++    send36(elapsed>600?600u:(elapsed<0?0u:(unsigned)elapsed),true);
 +    if(saved<2)fuxiRestorePersistedSettings();
 +    return 0;
 +}
@@ -575,14 +643,14 @@ index 5dda18649bcc18f87c2dfe243361326586f2c8f2..142d0fb014df25c4698e172a3c642dcb
 +int main(void) {
 +    @autoreleasepool {
 +        fuxiRestorePersistedSettings();
-+        return run34();
++        return run36();
      }
 diff --git a/package/tests/fuxi_survey_host.c b/package/tests/fuxi_survey_host.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7767903db6126c86c043a6252d10d4bd725b2bc
+index 0000000000000000000000000000000000000000..8b762e18d3aff45ce264d8df380a7eab65a2c117
 --- /dev/null
 +++ b/package/tests/fuxi_survey_host.c
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,117 @@
 +// SPDX-License-Identifier: MIT
 +#include "FuxiWifiSurvey.h"
 +#include <assert.h>
@@ -591,91 +659,129 @@ index 0000000000000000000000000000000000000000..f7767903db6126c86c043a6252d10d4b
 +#define CHECK(e) do { if(!(e))return __LINE__;checks++; } while(0)
 +int main(int argc,char **argv) {
 +    unsigned checks=0;
-+    Count34 c={0}; Base34 b={0}; char out[S34_LEN+1];
-+    CHECK(S34_HIST==36 && S34_LEN==463);
-+    CHECK(checksum34("123456789",9)==0xcbf43926u);
-+    CHECK(code34("error=123456")==0 && code34("error=102.0")==0 && code34("Mycode=102")==0);
-+    CHECK(code34("join error=-3903, other")==-3903 && code34("join errno=102")==102);
-+    CHECK(code34("join error=-39030")==0 && code34("join reason=1b")==0);
-+    note34(&c,"Scan sample 555123456",1);
-+    CHECK(c.w[S34_EVENTS]==0&&c.w[S34_LAST]==0);
-+    note34(&c,"AutoJoin candidate: Below minimum RSSI threshold",10);
-+    CHECK(c.w[S34_AUTO]==1&&c.w[S34_SIGNAL]==1&&c.w[S34_FAIL]==1&&c.w[S34_HIST+6]==10);
-+    note34(&c,"Manual Join failed error=-3903",32);
-+    CHECK(c.w[S34_USER]==1&&c.w[S34_JOIN]==1&&c.w[S34_HIST]==32&&(int32_t)c.w[S34_HIST+2]==-3903);
-+    note34(&c,"WiFi association succeeded",36);
-+    CHECK(c.w[S34_ASSOC]==1&&c.w[S34_GOOD]==1);
-+    note34(&c,"authentication not supported errno=102",39);
-+    CHECK(c.w[S34_AUTH]==1&&c.w[S34_UNSUP]==1&&c.w[S34_HIST+2]==102&&c.w[S34_HIST+3]==32);
-+    note34(&c,"auto-join denied by policy",40);
-+    CHECK(c.w[S34_POLICY]==1&&c.w[S34_HIST+6]==40&&c.w[S34_HIST+9]==10);
-+    note34(&c,"Join timed out",50);
-+    CHECK(c.w[S34_TIMEOUT]==1&&c.w[S34_HIST]==50);
-+    note34(&c,"Join timed out",50);
-+    CHECK(c.w[S34_EVENTS]==5);
-+    net34(&c,&b,S34_RX,200,500);
-+    CHECK(c.w[S34_RX]==0&&c.w[S34_TX]==0);
-+    net34(&c,&b,S34_RX,913,574);
-+    CHECK(c.w[S34_RX]==713&&c.w[S34_TX]==74);
-+    net34(&c,&b,S34_RX,1,1);
-+    CHECK(c.w[S34_REBASE]==1&&c.w[S34_RX]==713);
-+    net34(&c,&b,S34_RX,0xffffffff,55);
-+    CHECK(c.w[S34_RX]==9999999&&c.w[S34_TX]==128);
-+    CHECK(c.w[S34_MAN]==32 && (int32_t)c.w[S34_MAN+2]==-3903);
-+    Count34 neg={0};
-+    note34(&neg,"Manual join unsuccessful",77);
-+    CHECK(neg.w[S34_GOOD]==0 && neg.w[S34_FAIL]==1);
-+    note34(&neg,"Join successful failed=0",78);
-+    CHECK(neg.w[S34_GOOD]==1 && neg.w[S34_FAIL]==1);
++    Count36 c={0}; Base36 b={0}; char out[S36_LEN+1];
++    CHECK(S36_HIST==36 && S36_LEN==463);
++    CHECK(checksum36("123456789",9)==0xcbf43926u);
++    CHECK(code36("error=123456")==0 && code36("error=102.0")==0 && code36("Mycode=102")==0);
++    CHECK(code36("join error=-3903, other")==-3903 && code36("join errno=102")==102);
++    CHECK(code36("join error=-39030")==0 && code36("join reason=1b")==0);
++    note36(&c,"Scan sample 555123456",1);
++    CHECK(c.w[S36_EVENTS]==0&&c.w[S36_LAST]==0);
++    note36(&c,"AutoJoin candidate: Below minimum RSSI threshold",10);
++    CHECK(c.w[S36_AUTO]==1&&c.w[S36_SIGNAL]==1&&c.w[S36_FAIL]==1&&c.w[S36_SECURE+1]==0);
++    note36(&c,"Manual Join failed error=-3903",32);
++    CHECK(c.w[S36_USER]==1&&c.w[S36_JOIN]==1&&c.w[S36_REQ]==32&&(int32_t)c.w[S36_REQ+2]==-3903);
++    note36(&c,"WiFi association succeeded",36);
++    CHECK(c.w[S36_ASSOC]==1&&c.w[S36_GOOD]==1);
++    note36(&c,"authentication not supported errno=102",39);
++    CHECK(c.w[S36_AUTH]==1&&c.w[S36_UNSUP]==1&&c.w[S36_SECURE+2]==102&&c.w[S36_REQ]==32);
++    note36(&c,"auto-join denied by policy",40);
++    CHECK(c.w[S36_POLICY]==1&&c.w[S36_SECURE]==39&&c.w[S36_REQ]==32);
++    note36(&c,"Join timed out",50);
++    CHECK(c.w[S36_TIMEOUT]==1&&c.w[S36_REQ]==32);
++    note36(&c,"Join timed out",50);
++    CHECK(c.w[S36_EVENTS]==6);
++    net36(&c,&b,S36_RX,200,500);
++    CHECK(c.w[S36_RX]==0&&c.w[S36_TX]==0);
++    net36(&c,&b,S36_RX,913,574);
++    CHECK(c.w[S36_RX]==713&&c.w[S36_TX]==74);
++    net36(&c,&b,S36_RX,1,1);
++    CHECK(c.w[S36_REBASE]==1&&c.w[S36_RX]==713);
++    net36(&c,&b,S36_RX,0xffffffff,55);
++    CHECK(c.w[S36_RX]==9999999&&c.w[S36_TX]==128);
++    CHECK(c.w[S36_MAN]==32 && (int32_t)c.w[S36_MAN+2]==-3903);
++    Count36 neg={0};
++    note36(&neg,"Manual join unsuccessful",77);
++    CHECK(neg.w[S36_GOOD]==0 && neg.w[S36_FAIL]==1);
++    note36(&neg,"Join successful failed=0",78);
++    CHECK(neg.w[S36_GOOD]==1 && neg.w[S36_FAIL]==1);
 +    char cut[2060];memset(cut,' ',sizeof cut);memcpy(cut,"manual join failed ",19);strcpy(cut+2039,"error=1022");
-+    note34(&neg,cut,79);
-+    CHECK(neg.w[S34_MAN+2]==0 && neg.w[S34_MAN]==79);
-+    const Count34 before=c;
++    note36(&neg,cut,79);
++    CHECK(neg.w[S36_MAN+2]==0 && neg.w[S36_MAN]==79);
++    CHECK(code36("error domain=nserror code = (-25308)")==-25308);
++    CHECK(code36("error ( -3903 )")==-3903 && code36("error: [102]")==102);
++    CHECK(code36("status=0 status=1")==1 && code36("status=1.5")==0);
++    CHECK(code36("code=9999 error=(-50)")==-50 && code36("error=(-50")==0);
++    CHECK(code36("passcode=1 foo_code=2 key=5 secret=13 password=22")==0);
++    CHECK(code36("error=-50a status=(102.2) errno=[5x]")==0);
++    Count36 group={0};
++    for(unsigned i=0;i<1500;i++)note36(&group,"Auto-join candidate not eligible",7);
++    note36(&group,"UserInitiated=0 auto join failed reason=2",8);
++    note36(&group,"user initiated: false",8);
++    CHECK(!group.w[S36_USER]&&!group.w[S36_NEAR+1]);
++    note36(&group,"SecItem Keychain failed Error Domain=NSOSStatusErrorDomain Code=-25308",9);
++    note36(&group,"UserInitiated=YES Join Request",11);
++    CHECK(group.w[S36_USER]==1&&group.w[S36_ANCHOR]==11&&!group.w[S36_MAN+1]);
++    CHECK(group.w[S36_KEY]==9&&(int32_t)group.w[S36_KEY+2]==-25308&&group.w[S36_NEAR]==9);
++    CHECK((group.w[S36_NEAR+1]&B36_OS)&&!(group.w[S36_NEAR+1]&B36_USER));
++    note36(&group,"join failed: unsupported security type WPA3; error=(-3903)",12);
++    CHECK(group.w[S36_NEAR]==12&&group.w[S36_SECURE]==12&&group.w[S36_PROTOS]==1);
++    note36(&group,"join failed, error=(-3912)",16);
++    CHECK(group.w[S36_NEAR]==12);
++    note36(&group,"Manual Join failed error domain=CWErrorDomain code= (-3905)",17);
++    note36(&group,"Manual Join failed",18);
++    for(unsigned j=0;j<200;j++)note36(&group,"AutoJoin credential failed errno=1",19);
++    CHECK(group.w[S36_MAN]==17&&group.w[S36_KEY]==9&&group.w[S36_REQ]==17);
++    CHECK((group.w[S36_MAN+1]&B36_CW)&&(int32_t)group.w[S36_MAN+2]==-3905);
++    Count36 y={0};
++    note36(&y,"invalid passphrase",7);
++    note36(&y,"user-initiated join",10);
++    CHECK(!y.w[S36_NEAR+1]&&y.w[S36_KEY]==7&&y.w[S36_SECRETS]==1);
++    note36(&y,"Driver error domain=NSPOSIXErrorDomain code=22",14);
++    CHECK(y.w[S36_NEAR]==14&&y.w[S36_NEAR+2]==22&&(y.w[S36_NEAR+1]&B36_POSIX));
++    note36(&y,"user-initiated join successful",17);
++    CHECK(!y.w[S36_MAN+1]&&y.w[S36_GOOD]==1);
++    CHECK(neg.w[S36_CUT]==1);
++    note36(&c,"UserInitiated=true request",57);
++    note36(&c,"Keychain password failed Error Domain=NSOSStatusErrorDomain Code=-25308",58);
++    note36(&c,"candidate WPA3 not supported",61);
++
++    const Count36 before=c;
 +    char input[4097];
 +    unsigned x=1;
 +    for(unsigned i=0;i<5000;i++) {
 +        unsigned L=(i*97u)%4096;
 +        for(unsigned j=0;j<L;j++){x=x*1664525u+1013904223u;input[j]=(char)(x>>24);}
 +        input[L]=0;
-+        note34(&c,input,60);
-+        encode34(out,&c);
++        note36(&c,input,60);
++        encode36(out,&c);
 +        CHECK(strlen(out)==463&&strspn(out+7,"0123456789ABCDEF")==456);
-+        CHECK(checksum34(out,S34_DATA)==strtoul(out+S34_DATA,NULL,16));
++        CHECK(checksum36(out,S36_DATA)==strtoul(out+S36_DATA,NULL,16));
 +    }
 +    c=before;
-+    encode34(out,&c);
++    encode36(out,&c);
 +    char ref[sizeof out];memcpy(ref,out,sizeof out);
 +    for(unsigned i=0;i<5000;i++){
 +        snprintf(input,sizeof input,"NET_SAMPLE_%u, ssid=QA_ONLY_%u, secret=mock_%u, note=%u",i+123400,i+111101,i+456789,i);
-+        note34(&c,input,77);
-+        encode34(out,&c);
++        note36(&c,input,77);
++        encode36(out,&c);
 +        CHECK(!strcmp(out,ref));
 +    }
 +    if(argc>1){
-+        c.w[S34_RUN]=28;c.w[S34_SEC]=81;c.w[S34_OPEN]=4;c.w[S34_SEEN]=21;
-+        c.w[S34_TEXT]=20;c.w[S34_NET]=80;c.w[S34_EN]=75;c.w[S34_UP]=55;
-+        c.w[S34_ATT]=3;c.w[S34_INET]=40;c.w[S34_LAST_IP]=65;c.w[S34_PEAK]=670;
-+        encode34(out,&c);
++        c.w[S36_RUN]=28;c.w[S36_SEC]=81;c.w[S36_OPEN]=4;c.w[S36_SEEN]=21;
++        c.w[S36_TEXT]=20;c.w[S36_NET]=80;c.w[S36_EN]=75;c.w[S36_UP]=55;
++        c.w[S36_ATT]=3;c.w[S36_INET]=40;c.w[S36_LAST_IP]=65;c.w[S36_PEAK]=670;
++        encode36(out,&c);
 +        FILE *fp=fopen(argv[1],"wb");CHECK(fp!=NULL);
-+        CHECK(fwrite(out,1,S34_LEN,fp)==S34_LEN);CHECK(!fclose(fp));
++        CHECK(fwrite(out,1,S36_LEN,fp)==S36_LEN);CHECK(!fclose(fp));
 +    }
 +    printf("survey %u checks\n",checks);
 +    return 0;
 +}
 diff --git a/package/tests/fuxi_survey_stream.m b/package/tests/fuxi_survey_stream.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4d592e687be7c258c64dc44f8dcde52cdda5961
+index 0000000000000000000000000000000000000000..39893189d92ec848c9331c79584cb0a387bdc695
 --- /dev/null
 +++ b/package/tests/fuxi_survey_stream.m
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,62 @@
 +// SPDX-License-Identifier: MIT
 +// Exercise the actual block with a synthetic stream. No process is observed.
 +#import <Foundation/Foundation.h>
 +#include <dlfcn.h>
 +#include <assert.h>
 +#include <sys/mman.h>
-+static void *lookup34(void *,const char *);
-+#define dlsym lookup34
++static void *lookup36(void *,const char *);
++#define dlsym lookup36
 +#define main board_main
 +#include "../fuxi-logdump.m"
 +#undef main
@@ -687,8 +793,9 @@ index 0000000000000000000000000000000000000000..a4d592e687be7c258c64dc44f8dcde52
 +}
 +static void go(void *p){assert(p==&opens);opens++;}
 +static void *what;
-+static char *formatted(void *v){assert(v==what);formats++;return strdup("manual join failed error=-3903");}
-+static void *lookup34(void *obj,const char *key){
++static const char *msg="background scan";
++static char *formatted(void *v){assert(v==what);formats++;return strdup(msg);}
++static void *lookup36(void *obj,const char *key){
 +    assert(obj==&opens);
 +    if(!strcmp(key,"os_activity_stream_for_pid"))return (void *)synth;
 +    if(!strcmp(key,"os_activity_stream_resume"))return (void *)go;
@@ -697,10 +804,10 @@ index 0000000000000000000000000000000000000000..a4d592e687be7c258c64dc44f8dcde52
 +}
 +int main(void) {
 +    @autoreleasepool {
-+        assert(!subscribe34(&opens,-1)&&!subscribe34(&opens,0)&&!subscribe34(&opens,1));
-+        assert(!subscribe34(NULL,37)&&counts34.w[S34_OPEN]==2);
-+        epoch34=now();
-+        assert(subscribe34(&opens,37)&&opens==1&&counts34.w[S34_OPEN]==4);
++        assert(!subscribe36(&opens,-1)&&!subscribe36(&opens,0)&&!subscribe36(&opens,1));
++        assert(!subscribe36(NULL,37)&&counts36.w[S36_OPEN]==2);
++        epoch36=now();
++        assert(subscribe36(&opens,37)&&opens==1&&counts36.w[S36_OPEN]==4);
 +        uint64_t area[48]={0};
 +        fx_stream_entry *e=(fx_stream_entry *)area;
 +        e->pid=37;e->type=0x400;what=(char*)area+52;
@@ -717,33 +824,36 @@ index 0000000000000000000000000000000000000000..a4d592e687be7c258c64dc44f8dcde52
 +        memcpy((char*)area+28,&correct,8);
 +        e->pid=38;assert(cb(e,0)&&!formats);
 +        e->pid=37;e->type=1;assert(cb(e,0)&&!formats);
-+        e->type=0x480;assert(cb(e,0)&&formats==1);
-+        assert(counts34.w[S34_TEXT]==1&&counts34.w[S34_USER]==1);
-+        assert((int32_t)counts34.w[S34_MAN+2]==-3903);
-+        epoch34=now()-601;
-+        assert(!cb(e,0)&&formats==1);
++        e->type=0x480;
++        for(int j=0;j<2000;j++)assert(cb(e,0));
++        msg="manual join failed error=(-3903)";
++        assert(cb(e,0)&&formats==2001);
++        assert(counts36.w[S36_TEXT]==2001&&counts36.w[S36_USER]==1);
++        assert((int32_t)counts36.w[S36_MAN+2]==-3903);
++        epoch36=now()-601;
++        assert(!cb(e,0)&&formats==2001);
 +        puts("PASS synthetic PID, path, message, expiry and fault tests");
 +    }
 +    return 0;
 +}
 diff --git a/porting.toml b/porting.toml
-index 6459a026ca75fd7dfdca381dda8f1ed612efc3cc..ea892a4830a5fd77ecd82817ca41430c8865d60d 100644
+index 6459a026ca75fd7dfdca381dda8f1ed612efc3cc..caedecae1bfe05246d0049ef2ca9cb1d06daafd3 100644
 --- a/porting.toml
 +++ b/porting.toml
 @@ -158,3 +158,3 @@ paths = ["drivers/Ath12kWifi", "drivers/QcaBluetooth", "firmware/wcn7850/**", "f
  inputs = ["Qualcomm WCN7850 Wi-Fi 7 (PCIe0 / MHI) and QCA Bluetooth HCI (QUP2 SE6 UART14)."]
 -configuration = ["FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
-+configuration = ["Optional fxw34=1 records aggregate interface counters and counts of selected Wi-Fi service events. No changes to the radio, authentication or the connection state machine.", "FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
++configuration = ["Optional fxw36=1 records interface totals and separates explicit manual failures from nearby, credential service, network selection and join events. No changes to the radio, authentication or the connection state machine.", "FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
  procedure = ["Compile Ath12kWifi (-Oz) and QcaBluetooth via build-fuxi-touch-hid-27.py and stage firmware/userspace via build-fuxi-runtime.py."]
 @@ -163,3 +163,3 @@ completion = ["WCN7850 Wi-Fi, AWDL/AirDrop, and Bluetooth audio/HID pass host te
  limits = ["Requires WCN7850 firmware blobs extracted from the official HyperOS ROM."]
 -next_action = ["Verify activity with a working hotspot and a new page load, then compare a single manual join within that boot. Do not infer a join error from missing events.", "Correlate one join attempt with an observed time. Check the sample age, busy and drop counters before interpreting missing requests. No network identifiers are included.", "Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
-+next_action = ["Compare interface traffic and system event counts against a successful control before interpreting any failure. Keyword counts alone do not establish a cause.", "Verify activity with a working hotspot and a new page load, then compare a single manual join within that boot. Do not infer a join error from missing events.", "Correlate one join attempt with an observed time. Check the sample age, busy and drop counters before interpreting missing requests. No network identifiers are included.", "Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
++next_action = ["Separate the system request and the driver association path. Keep per-boot control results distinct. Keyword counts alone do not establish a cause.", "Verify activity with a working hotspot and a new page load, then compare a single manual join within that boot. Do not infer a join error from missing events.", "Correlate one join attempt with an observed time. Check the sample age, busy and drop counters before interpreting missing requests. No network identifiers are included.", "Verify Wi-Fi 5/6 GHz, AWDL, and Bluetooth audio stability on 16K kernel."]
  
 @@ -237,3 +237,3 @@ paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "sc
  inputs = ["Qualcomm DWC3 USB Device + Host (UniXNU/QcomDwc3), BootWatchdogPolicy, fuxi-logdump, and host ASan+UBSan test suite."]
 -configuration = ["Build 32 adds a 496-byte record at offset 3584 in the existing header. Each slot contains an aggregate count, numeric result and timestamp. Snapshot overlap is flagged.", "Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
-+configuration = ["Limit each diagnostic session to 600 seconds. Use only a wifid PID stream with exact image check and bounded self-copy. Emit only fixed numerical fields and a CRC. Preserve normal settings restore.", "Build 32 adds a 496-byte record at offset 3584 in the existing header. Each slot contains an aggregate count, numeric result and timestamp. Snapshot overlap is flagged.", "Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
++configuration = ["Limit each diagnostic session to 600 seconds. Use only a wifid PID stream with exact image check and bounded self-copy. Classify each eligible event in memory, without a burst quota. Only fixed numerical fields and a CRC leave the classifier. Preserve normal settings restore.", "Build 32 adds a 496-byte record at offset 3584 in the existing header. Each slot contains an aggregate count, numeric result and timestamp. Snapshot overlap is flagged.", "Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
  procedure = ["On log=1, validate the FXWTRACE v1 header CRC and inspect per-caller ping results, prior sync and panic path.", "Run python3 scripts/pre-push-check.py and inspect build-fuxi-usb-27.py --stage-only output."]
 diff --git a/scripts/build-fuxi-runtime.py b/scripts/build-fuxi-runtime.py
 index c480bb728b81f9bc7a2c904761b36c49cbf7252e..e6c00d6c5de424e2a2c3436b98731d58ea2d95ac 100755

@@ -46,9 +46,9 @@ jobs:
           echo "70db45e781422eee4a16609c9910d35a33656a382bd45f69ac21009189603059  package/WifiProbe.cpp" | shasum -a 256 -c -
           git write-tree >/dev/null
           git apply --index ../build-config/survey.patch
-          test "$(git write-tree)" = "83cf14f1498e146cbe64291ff2a1ec22f05b0cd9"
+          test "$(git write-tree)" = "0be21eb08a664cf0e24cd99ad4fdb0c8699b92cc"
           git diff --cached --check 1402523e1f3df7336210a01d7840154684d86b8a -- package/fuxi-logdump.m package/FuxiWifiSurvey.h package/tests/fuxi_survey_host.c package/tests/fuxi_survey_stream.m scripts/build-fuxi-runtime.py porting.toml
-          echo "1d34dc96407600298e5d180aaf036ac8adc3eba56e86b7d02a7e26b629785d93  package/fuxi-logdump.m" | shasum -a 256 -c -
+          echo "8cf67a1e737fd533ba5ecdfbaa140e5fbeeb58ec6a18bffda531a36873fcca82  package/fuxi-logdump.m" | shasum -a 256 -c -
           echo "734268b55e119563b3e9ebc346e0f2c75ea985788f44abb61dbf83d847849cf7  scripts/build-wifi-userspace.py" | shasum -a 256 -c -
       - name: select Xcode
         run: |
@@ -99,7 +99,7 @@ jobs:
           "$RUNNER_TEMP/stream"
           clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -O1 -Ipackage package/tests/fuxi_survey_host.c -o "$RUNNER_TEMP/host"
           "$RUNNER_TEMP/host" "$RUNNER_TEMP/encoded"
-          echo "7da11ff2fd58850c0010ab631d1a4dadec5fffce73fd256dd49d0ee9ba6ac26e  $RUNNER_TEMP/encoded" | shasum -a 256 -c -
+          echo "048d8bfeaa84db90d56c7a3e814fe94dadd63acb7d0b00e3dae526b306daa728  $RUNNER_TEMP/encoded" | shasum -a 256 -c -
       - name: build and verify the board diagnostic component only
         working-directory: device
         run: |
@@ -124,14 +124,14 @@ jobs:
           ent=plistlib.loads(raw[raw.index(b"<?xml "):raw.index(b"</plist>")+8])
           assert ent==plistlib.loads(logdump_ent.read_bytes())
           raw=logdump_bin.read_bytes()
-          assert b"fxw34=1" in raw and b"hw.unixnu_console_log" in raw and b"FXLOG" not in raw
+          assert b"fxw36=1" in raw and b"hw.unixnu_console_log" in raw and b"FXLOG" not in raw
           report=dict(source=os.environ['GITHUB_SHA'],sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),cdhash=cdhash,entitlements=ent,hardware_verified=False)
           print(json.dumps(report))
           (out/"build.json").write_text(json.dumps(report,indent=2))
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: fuxi-survey34
+          name: fuxi-survey36
           path: |
             device/out/bin/fuxi-logdump
             device/out/build.json
