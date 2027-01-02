@@ -118,7 +118,10 @@ jobs:
           detail=subprocess.check_output(["codesign","-d","--verbose=4",str(logdump_bin)],stderr=subprocess.STDOUT,text=True)
           assert "Identifier=org.unixnu.fuxi.logdump" in detail and "Page size=16384" in detail
           cdhash=re.search(r"^CDHash=([0-9a-f]{40})$",detail,re.M)[1]
-          ent=plistlib.loads(subprocess.check_output(["codesign","-d","--entitlements","-",str(logdump_bin)]))
+          raw=logdump_bin.read_bytes()
+          # Inspect the signed XML bytes in the verified executable without depending on codesign display formatting.
+          assert raw.count(b"<?xml ")==1 and raw.count(b"</plist>")==1
+          ent=plistlib.loads(raw[raw.index(b"<?xml "):raw.index(b"</plist>")+8])
           assert ent==plistlib.loads(logdump_ent.read_bytes())
           raw=logdump_bin.read_bytes()
           assert b"fxw34=1" in raw and b"hw.unixnu_console_log" in raw and b"FXLOG" not in raw
