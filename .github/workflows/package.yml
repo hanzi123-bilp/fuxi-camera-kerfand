@@ -52,16 +52,16 @@ jobs:
           echo "70db45e781422eee4a16609c9910d35a33656a382bd45f69ac21009189603059  package/WifiProbe.cpp" | shasum -a 256 -c -
           echo "56c248792a32aecb3a84a379580f08341cabe7ca17115030aa17fa42cfcc03a7  ../build-config/ath-scan.patch" | shasum -a 256 -c -
           echo "dcdee303eac193d072d16c2c711f7aabeac9e9eb1525b4e4f27beacfdf111174  ../build-config/fuxi-scan.patch" | shasum -a 256 -c -
-          echo "b4ddd517dc72688c13daad87dcc766e2ff352ff7e39ae7cc99f726b6452ffa16  ../build-config/summary.patch" | shasum -a 256 -c -
+          echo "1a9c05b98fb8b04111cb956586b2b7dab88454b880da6ec9029b674a7cfe463e  ../build-config/summary.patch" | shasum -a 256 -c -
           git apply --index --whitespace=error ../build-config/fuxi-scan.patch
           test "$(git write-tree)" = "a48bc75a7c8d947a75dd9adc4cbdb16d74adaa1a"
           git apply --index --whitespace=error ../build-config/summary.patch
-          test "$(git write-tree)" = "289929fa3549d618f320c058974d5b25c33a15ed"
+          test "$(git write-tree)" = "2a3114ab5cdef0cd26277307fdd9d206b2c77922"
           test "$(git -C drivers/Ath12kWifi rev-parse HEAD^{tree})" = "f44c8b7df0f69879d44072ff89a299f5e6f23b2d"
           git -C drivers/Ath12kWifi apply --index --whitespace=error ../../../build-config/ath-scan.patch
           test "$(git -C drivers/Ath12kWifi write-tree)" = "dfc849cf483a0d910e1319ec6a7a877ac4fecb55"
           git -C drivers/Ath12kWifi diff --cached --check
-          echo "c163239e70da9497d0a964c450ba521ffc10b8593c90d77161b55ae180a45962  package/BootLog.c" | shasum -a 256 -c -
+          echo "9e0c202bc960fc72e3e8fe455fb120402de716172f842eb16222d59c76a200c2  package/BootLog.c" | shasum -a 256 -c -
           echo "e2463b8a1917a7a82ca2cfbb59f8f83b86461a8f96df0055f427f68da0b80133  package/FuxiWdtTrace.h" | shasum -a 256 -c -
           echo "fbd7abd33cc84e4f28fce783bef857b190a85680c5ad41b3a4f67ffd7fb49bcf  package/WifiNet.cpp" | shasum -a 256 -c -
           echo "d3447d1f9be1f2cf7afd637cb88f517061e74ef31075d6a93501f388d988174f  package/FuxiWifiMeter.h" | shasum -a 256 -c -
@@ -71,7 +71,7 @@ jobs:
           echo "8aad20b8596d596c845407001478c9019f0803ca3833a5140e9ce7e74df82856  scripts/build-ath12k-wifi.py" | shasum -a 256 -c -
           echo "a9285b741168db6b8bf2304137c5906fe56573dde8e2a66df951825f43899301  drivers/Ath12kWifi/include/nw_abi.h" | shasum -a 256 -c -
           echo "e2973cff66b4e93959107bbe95765096e06b2c3912b1842a72657657205c404b  drivers/Ath12kWifi/src/nw_mainline.c" | shasum -a 256 -c -
-          echo "aa96b1fc738cd7fc2fa81b92842e4ccc99418a9805e4d66d81d4402d7616beb1  package/FuxiWifiIngest.h" | shasum -a 256 -c -
+          echo "3e4129ce6f8f7e919c772c21129fa6b2fb03895a225b3dc469035967c4e307a2  package/FuxiWifiIngest.h" | shasum -a 256 -c -
           echo "85ff14614cd32f5e72197a213d807b0d23cfd314dd8a2e8bb0fe3159fd7c598a  package/FuxiWifiSummary.h" | shasum -a 256 -c -
           echo "75583f532a9bf765e7d310eac8323bcdf43d09c15809e1d59640acd6c85a18d3  package/FuxiWifiTrace.h" | shasum -a 256 -c -
           echo "98a75e83ddd7d96a072df14d02828e248c0f2a2e2812b01978992f7eab62b5d9  package/BootDiagExport.c" | shasum -a 256 -c -

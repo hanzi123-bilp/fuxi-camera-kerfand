@@ -11,14 +11,16 @@ index 9c734741787af9aeab901004e6dcb28cac225c1e..d7bb0bd0bbab213cb2be6a815d470eab
 +    if (len > 0) fuxi_wifi_service38(buf, (unsigned)len);
      if (len > 0) printf("%s\n", buf);
 diff --git a/package/BootLog.c b/package/BootLog.c
-index f8aef5d5dfa80dbf29b6d4514451b9379edd196e..abeb6e7640122dc40357941704097cfb757e3561 100644
+index f8aef5d5dfa80dbf29b6d4514451b9379edd196e..540c035b60c3e14d06f7bb4ec4076ccd6c56f6df 100644
 --- a/package/BootLog.c
 +++ b/package/BootLog.c
-@@ -16,2 +16,3 @@
+@@ -16,2 +16,5 @@
  #include "FuxiWifiMeter.h"
++#define FUXI_WIFI_INGEST_IMPLEMENTATION 1
 +#include "FuxiWifiIngest.h"
++#undef FUXI_WIFI_INGEST_IMPLEMENTATION
  
-@@ -202,3 +203,6 @@ _Static_assert(FX_POSTER + sizeof(struct fx_poster_sample) <= FW29_OFFSET &&
+@@ -202,3 +205,6 @@ _Static_assert(FX_POSTER + sizeof(struct fx_poster_sample) <= FW29_OFFSET &&
                 FW29_OFFSET % 8 == 0 && sizeof(struct fw29_row) == 32 &&
 -               sizeof(struct fw29_view) == 640 &&
 +               sizeof(struct fw29_view) == 320 &&
@@ -26,7 +28,7 @@ index f8aef5d5dfa80dbf29b6d4514451b9379edd196e..abeb6e7640122dc40357941704097cfb
 +               sizeof(struct fx38_summary) == 320 &&
 +               FX38_OFFSET + sizeof(struct fx38_summary) == FX32_OFFSET &&
                 FW29_OFFSET + sizeof(struct fw29_view) <= FX_CRC, "FXWIFI29 ABI");
-@@ -313,2 +317,3 @@ static void fx_finish_header(const struct fuxi_ufs_log_hdr *h, uint32_t panic_pa
+@@ -313,2 +319,3 @@ static void fx_finish_header(const struct fuxi_ufs_log_hdr *h, uint32_t panic_pa
      fw29_save();
 +    fx38_save((struct fx38_summary *)(gHdr + FX38_OFFSET));
      _Static_assert(FW29_OFFSET + sizeof(struct fw29_view) <= FX32_OFFSET &&
@@ -41,13 +43,15 @@ index 7d0b3769d3a4facd28b5c8423999d157b9133969..ba5e397996d2659eb03e7a7268ecb50a
  struct fx_call {
 diff --git a/package/FuxiWifiIngest.h b/package/FuxiWifiIngest.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3fe3d29f86f247db01d465459fe1d384ddec0f8a
+index 0000000000000000000000000000000000000000..6b046fb89003d8e8c73f325459d6d9958949c68c
 --- /dev/null
 +++ b/package/FuxiWifiIngest.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,154 @@
 +// SPDX-License-Identifier: BSD-2-Clause-Patent AND MIT
 +#pragma once
 +#include "FuxiWifiSummary.h"
++// The storage builder copies includes into BootLogDefaults.c, without defines.
++#ifdef FUXI_WIFI_INGEST_IMPLEMENTATION
 +enum { S36_RUN=0, S36_SEC, S36_OPEN, S36_SEEN, S36_TEXT, S36_SKIP,
 +       S36_AUTO, S36_JOIN, S36_ASSOC, S36_CAND, S36_AUTH, S36_POLICY,
 +       S36_SIGNAL, S36_UNSUP, S36_TIMEOUT, S36_FAIL, S36_GOOD, S36_USER,
@@ -92,7 +96,7 @@ index 0000000000000000000000000000000000000000..3fe3d29f86f247db01d465459fe1d384
 +           !(mask&(B36_JOIN|B36_AUTO|B36_ASSOC|B36_CAND|B36_USER|B36_AUTH|B36_DOMAIN|B36_IO|B36_UNSUP))||
 +           ((mask&B36_AUTO)&&(mask&B36_JOIN))||!fx38_code((int32_t)code))return 0;
 +        for(unsigned k=0;k<12;k++)if((mask&(1u<<k))&&!v[S36_AUTO+k])return 0;
-+        for(unsigned k=0;k<3;k++)if((mask&(B36_STORE<<k))&&(!(mask&B36_AUTH)||!v[S36_STORES+k]))return 0;
++        for(unsigned k=0;k<3;k++)if((mask&((uint32_t)B36_STORE<<k))&&(!(mask&B36_AUTH)||!v[S36_STORES+k]))return 0;
 +        if(i!=4&&(mask&B36_AUTO))return 0;
 +        if(i==0&&(!v[S36_USER]||(mask&B36_USER)))return 0;
 +        if(i==0&&v[S36_USER]==1&&(t+2<v[S36_ANCHOR]||t>v[S36_ANCHOR]+4))return 0;
@@ -196,6 +200,7 @@ index 0000000000000000000000000000000000000000..3fe3d29f86f247db01d465459fe1d384
 +    out->magic = FX38_MAGIC;
 +    out->missed = __atomic_load_n(&fx38_missed, __ATOMIC_RELAXED);
 +}
++#endif
 diff --git a/package/FuxiWifiSummary.h b/package/FuxiWifiSummary.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..4f9904297c2671aa049dcd14638c494eec958c0b
