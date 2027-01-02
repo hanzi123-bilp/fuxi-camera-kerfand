@@ -1,0 +1,277 @@
+diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c
+index 9c734741787af9aeab901004e6dcb28cac225c1e..d7bb0bd0bbab213cb2be6a815d470eab9a7ccbd1 100644
+--- a/package/BootDiagExport.c
++++ b/package/BootDiagExport.c
+@@ -9,2 +9,3 @@
+ #include <pexpert/pexpert.h>
++#include "FuxiWifiSummary.h"
+ 
+@@ -74,2 +75,3 @@ static int unixnu_console_log SYSCTL_HANDLER_ARGS {
+     }
++    if (len > 0) fuxi_wifi_service38(buf, (unsigned)len);
+     if (len > 0) printf("%s\n", buf);
+diff --git a/package/BootLog.c b/package/BootLog.c
+index f8aef5d5dfa80dbf29b6d4514451b9379edd196e..abeb6e7640122dc40357941704097cfb757e3561 100644
+--- a/package/BootLog.c
++++ b/package/BootLog.c
+@@ -16,2 +16,3 @@
+ #include "FuxiWifiMeter.h"
++#include "FuxiWifiIngest.h"
+ 
+@@ -202,3 +203,6 @@ _Static_assert(FX_POSTER + sizeof(struct fx_poster_sample) <= FW29_OFFSET &&
+                FW29_OFFSET % 8 == 0 && sizeof(struct fw29_row) == 32 &&
+-               sizeof(struct fw29_view) == 640 &&
++               sizeof(struct fw29_view) == 320 &&
++               FW29_OFFSET + sizeof(struct fw29_view) == FX38_OFFSET &&
++               sizeof(struct fx38_summary) == 320 &&
++               FX38_OFFSET + sizeof(struct fx38_summary) == FX32_OFFSET &&
+                FW29_OFFSET + sizeof(struct fw29_view) <= FX_CRC, "FXWIFI29 ABI");
+@@ -313,2 +317,3 @@ static void fx_finish_header(const struct fuxi_ufs_log_hdr *h, uint32_t panic_pa
+     fw29_save();
++    fx38_save((struct fx38_summary *)(gHdr + FX38_OFFSET));
+     _Static_assert(FW29_OFFSET + sizeof(struct fw29_view) <= FX32_OFFSET &&
+diff --git a/package/FuxiWdtTrace.h b/package/FuxiWdtTrace.h
+index 7d0b3769d3a4facd28b5c8423999d157b9133969..ba5e397996d2659eb03e7a7268ecb50a84366f54 100644
+--- a/package/FuxiWdtTrace.h
++++ b/package/FuxiWdtTrace.h
+@@ -6,3 +6,3 @@
+ enum { FX_INHERIT, FX_INITIAL, FX_THREAD, FX_SLEEP, FX_RESUME, FX_SOURCES };
+-enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 32 };
++enum { FX_OFFSET = 2432, FX_CRC = 4092, FX_VERSION = 1, FX_BUILD = 38 };
+ struct fx_call {
+diff --git a/package/FuxiWifiIngest.h b/package/FuxiWifiIngest.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fe3d29f86f247db01d465459fe1d384ddec0f8a
+--- /dev/null
++++ b/package/FuxiWifiIngest.h
+@@ -0,0 +1,151 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent AND MIT
++#pragma once
++#include "FuxiWifiSummary.h"
++enum { S36_RUN=0, S36_SEC, S36_OPEN, S36_SEEN, S36_TEXT, S36_SKIP,
++       S36_AUTO, S36_JOIN, S36_ASSOC, S36_CAND, S36_AUTH, S36_POLICY,
++       S36_SIGNAL, S36_UNSUP, S36_TIMEOUT, S36_FAIL, S36_GOOD, S36_USER,
++       S36_NET, S36_EN, S36_UP, S36_RX, S36_TX, S36_CELL, S36_CRX, S36_CTX,
++       S36_STORES, S36_SECRETS, S36_PROTOS, S36_REBASE, S36_SENDERR, S36_EVENTS,
++       S36_LAST, S36_END, S36_CUT, S36_ATT, S36_HIST, S36_MAN=S36_HIST+12,
++       S36_INET=S36_MAN+3, S36_LAST_IP, S36_PEAK, S36_CPEAK, S36_ANCHOR, S36_WORDS };
++enum { B36_AUTO=1, B36_JOIN=2, B36_ASSOC=4, B36_CAND=8, B36_AUTH=16,
++       B36_POLICY=32, B36_SIGNAL=64, B36_UNSUP=128, B36_TIMEOUT=256,
++       B36_FAIL=512, B36_GOOD=1024, B36_USER=2048, B36_STORE=4096,
++       B36_SECRET=8192, B36_PROTO=16384, B36_IO=32768, B36_OS=65536, B36_CW=131072,
++       B36_POSIX=262144, B36_DOMAIN=B36_OS|B36_CW|B36_POSIX };
++enum { S36_NEAR=S36_HIST, S36_KEY=S36_HIST+3, S36_SECURE=S36_HIST+6, S36_REQ=S36_HIST+9 };
++enum { S36_MARK=7, S36_DATA=S36_MARK+8*S36_WORDS, S36_LEN=S36_DATA+8 };
++_Static_assert(S36_WORDS==56 && S36_LEN==463 && S36_HIST==36 && S36_MAN==48, "FX36 numeric record");
++static int fx38_code(int32_t n){static const int32_t valid[]={0,-3900,-3901,-3902,-3903,-3904,-3905,-3906,-3907,-3908,-3909,-3910,-3911,-3912,-3913,-3914,-3915,-3916,-3917,-3918,-3919,-3920,-3930,-3950,-50,-25291,-25299,-25320,-34018,-25300,-25308,-25293,-1,1,2,5,6,8,12,13,16,19,22,35,45,50,51,60,61,64,65,80,89,102}; for (unsigned i=0; i<sizeof valid/sizeof valid[0]; i++) if(n==valid[i])return 1; return 0;}
++
++static int fx38_valid(const uint32_t *v) {
++    if(!v[S36_RUN]||v[S36_RUN]>201||v[S36_SEC]>600||v[S36_END]>1||
++        !v[S36_OPEN]||v[S36_OPEN]>4||!v[S36_ATT]||v[S36_ATT]>200||
++        v[S36_SENDERR]>=v[S36_RUN]||v[S36_TEXT]>v[S36_SEEN]||
++        v[S36_CUT]>v[S36_TEXT]||v[S36_TEXT]>9999999||
++        v[S36_LAST]>v[S36_SEC]||v[S36_LAST_IP]>v[S36_SEC]||
++        v[S36_EVENTS]!=v[S36_FAIL])return 0;
++    if(v[S36_NET]>600||v[S36_EN]>v[S36_NET]||v[S36_UP]>v[S36_EN]||
++        v[S36_CELL]>10*v[S36_NET]||v[S36_REBASE]>11*v[S36_NET]||
++        v[S36_INET]>v[S36_NET]||(!v[S36_INET]&&v[S36_LAST_IP]))return 0;
++    for(uint32_t i=0;i<2;i++){
++        const uint32_t a=S36_RX+3*i;
++        if(v[a]>9999999||v[a+1]>9999999||v[S36_PEAK+i]>v[a]||
++           (!v[!i?S36_EN:a-1]&&(v[a]||v[a+1])))return 0;
++    }
++    for(unsigned i=0;i<12;i++)if(v[S36_AUTO+i]>v[S36_TEXT])return 0;
++    if(v[S36_FAIL]+v[S36_GOOD]>v[S36_TEXT]||(!v[S36_TEXT]&&v[S36_LAST]))return 0;
++    if(v[S36_ANCHOR]>v[S36_SEC]||(!v[S36_USER]&&v[S36_ANCHOR]))return 0;
++    for(uint32_t i=S36_STORES;i<=S36_PROTOS;i++)if(v[i]>v[S36_AUTH])return 0;
++    for(uint32_t i=0;i<5;i++){
++        const uint32_t j=S36_HIST+3*i;
++        const uint32_t t=v[j],mask=v[j+1],code=v[j+2];
++        if(!mask){if(t||code)return 0;continue;}
++        if(t>v[S36_SEC]||mask>=524288||!(mask&B36_FAIL)||(mask&B36_GOOD)||
++           !(mask&(B36_JOIN|B36_AUTO|B36_ASSOC|B36_CAND|B36_USER|B36_AUTH|B36_DOMAIN|B36_IO|B36_UNSUP))||
++           ((mask&B36_AUTO)&&(mask&B36_JOIN))||!fx38_code((int32_t)code))return 0;
++        for(unsigned k=0;k<12;k++)if((mask&(1u<<k))&&!v[S36_AUTO+k])return 0;
++        for(unsigned k=0;k<3;k++)if((mask&(B36_STORE<<k))&&(!(mask&B36_AUTH)||!v[S36_STORES+k]))return 0;
++        if(i!=4&&(mask&B36_AUTO))return 0;
++        if(i==0&&(!v[S36_USER]||(mask&B36_USER)))return 0;
++        if(i==0&&v[S36_USER]==1&&(t+2<v[S36_ANCHOR]||t>v[S36_ANCHOR]+4))return 0;
++        if(i==1&&!(mask&(B36_SECRET|B36_STORE)))return 0;
++        if(i==2&&!(mask&(B36_CAND|B36_PROTO|B36_UNSUP)))return 0;
++        if(i==3&&!(mask&(B36_JOIN|B36_ASSOC|B36_IO))&&!code)return 0;
++        if(i==4&&!(mask&B36_USER))return 0;
++    }
++    return 1;
++}
++
++// One non-blocking writer at a time. A missed event stays visible in the header.
++static struct fx38_summary fx38;
++static uint32_t fx38_lock, fx38_missed;
++static int fx38_try(void) {
++    if (!__atomic_exchange_n(&fx38_lock, 1u, __ATOMIC_ACQUIRE)) return 1;
++    __atomic_fetch_add(&fx38_missed, 1u, __ATOMIC_RELAXED);
++    return 0;
++}
++static void fx38_done(void) {
++    __atomic_store_n(&fx38_lock, 0u, __ATOMIC_RELEASE);
++}
++static int fx38_unpack(const char *s, uint32_t *v) {
++    uint32_t crc = ~0u;
++    for (unsigned i = 0; i < S36_DATA; i++) {
++        crc ^= (uint8_t)s[i];
++        for (unsigned j = 0; j < 8; j++)
++            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
++    }
++    for (unsigned i = 0; i <= S36_WORDS; i++) {
++        uint32_t word = 0;
++        for (unsigned j = 0; j < 8; j++) {
++            unsigned c = (uint8_t)s[S36_MARK + i*8 + j];
++            if (c >= '0' && c <= '9') word = word * 16u + c - '0';
++            else if (c >= 'A' && c <= 'F') word = word * 16u + c - 'A' + 10u;
++            else return 0;
++        }
++        if (i < S36_WORDS) v[i] = word;
++        else if (word != ~crc) return 0;
++    }
++    return fx38_valid(v);
++}
++void fuxi_wifi_service38(const char *s, unsigned len) {
++    if (len < S36_MARK || memcmp(s, "FXW36A:", S36_MARK)) return;
++    uint32_t v[FX38_WORDS];
++    int ok = len == S36_LEN && fx38_unpack(s, v);
++    if (!fx38_try()) return;
++    if (!ok) {
++        ++fx38.bad;
++    } else {
++        if (fx38.accepted && (v[S36_RUN] <= fx38.service[S36_RUN] ||
++                             v[S36_SEC] < fx38.service[S36_SEC])) ++fx38.restarts;
++        memcpy(fx38.service, v, sizeof(v));
++        ++fx38.accepted;
++    }
++    fx38_done();
++}
++// Count only scan records actually handed to the requester.
++void fuxi_wifi_scan38(uint32_t mhz, uint32_t total, uint32_t room, uint32_t before, uint32_t after) {
++    if (!fx38_try()) return;
++    uint32_t *t = fx38.totals;
++    ++t[FH38_ROW];
++    if (room < 2048u) ++t[FH38_LIMITED_REQ];
++    if (total > 384u) ++t[FH38_LONG];
++    if (!total) ++t[FH38_UNKNOWN];
++    if (after > before) ++t[FH38_EXTENDED];
++    if (total > room) ++t[FH38_LIMIT];
++    if (total > before && total <= room && after != total) ++t[FH38_INVALID];
++    if (after < before) ++t[FH38_TRIM];
++    if (mhz >= 2400 && mhz <= 2500) {
++        ++t[FH38_24];
++        if (after > before) ++t[FH38_24_EXT];
++    } else if (mhz >= 4900 && mhz < 5925) {
++        ++t[FH38_5];
++        if (after > before) ++t[FH38_5_EXT];
++    }
++    fx38_done();
++}
++void fuxi_wifi_seterr38(uint32_t pair) {
++    if (!fx38_try()) return;
++    uint32_t *t = fx38.totals;
++    const uint32_t op = pair >> 16;
++    if (op == 383) ++t[FH38_SET383];
++    else {
++        if (!t[FH38_SETOTHER]) t[FH38_FIRST_OTHER] = pair;
++        t[FH38_LAST_OTHER] = pair;
++        ++t[FH38_SETOTHER];
++        if (op == 20) ++t[FH38_SET20];
++        if (op == 2) ++t[FH38_SET2];
++    }
++    fx38_done();
++}
++static void fx38_save(struct fx38_summary *out) {
++    if (fx38_try()) {
++        memcpy(out, &fx38, sizeof(*out));
++        fx38_done();
++    } else {
++        memset(out, 0, sizeof(*out));
++        out->busy = 1;
++    }
++    out->magic = FX38_MAGIC;
++    out->missed = __atomic_load_n(&fx38_missed, __ATOMIC_RELAXED);
++}
+diff --git a/package/FuxiWifiSummary.h b/package/FuxiWifiSummary.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f9904297c2671aa049dcd14638c494eec958c0b
+--- /dev/null
++++ b/package/FuxiWifiSummary.h
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Build 38 only. No names, packet data, request values or text buffers.
++#ifndef FUXI_WIFI_SUMMARY_H
++#define FUXI_WIFI_SUMMARY_H
++#include <stdint.h>
++enum { FX38_OFFSET = 3264, FX38_MAGIC = 0x38335746u, FX38_WORDS = 56 };
++enum {
++    FH38_ROW, FH38_LONG, FH38_EXTENDED, FH38_LIMIT, FH38_INVALID, FH38_TRIM,
++    FH38_24, FH38_5, FH38_24_EXT, FH38_5_EXT, FH38_LIMITED_REQ, FH38_UNKNOWN,
++    FH38_SET383, FH38_SETOTHER, FH38_LAST_OTHER, FH38_FIRST_OTHER, FH38_SET20, FH38_SET2,
++    FH38_FIELDS
++};
++struct fx38_summary {
++    uint32_t magic, busy, accepted, bad, restarts, missed;
++    uint32_t service[FX38_WORDS], totals[FH38_FIELDS];
++};
++#ifdef __cplusplus
++extern "C" {
++#endif
++void fuxi_wifi_service38(const char *s, unsigned len);
++void fuxi_wifi_scan38(uint32_t mhz, uint32_t total, uint32_t room, uint32_t before, uint32_t after);
++void fuxi_wifi_seterr38(uint32_t pair);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/package/FuxiWifiTrace.h b/package/FuxiWifiTrace.h
+index 6af08502d2805c077d32eb7cc6459cd6f2a23395..1bc63db7af3e10169e0851e4fd83e3ac3bb24c43 100644
+--- a/package/FuxiWifiTrace.h
++++ b/package/FuxiWifiTrace.h
+@@ -6,3 +6,3 @@
+ enum {
+-    FW29_OFFSET = 2944, FW29_SLOTS = 16,
++    FW29_OFFSET = 2944, FW29_SLOTS = 6,
+     FW29_NEW = 1, FW29_QUEUED, FW29_WORKER, FW29_DRAIN, FW29_BEGIN,
+diff --git a/package/WifiNet.cpp b/package/WifiNet.cpp
+index 05604e2bb3fcaf3b9bc855a7ecf6b5760fbf170a..542e02209a11446b632ddd261e065aa97328ee3a 100644
+--- a/package/WifiNet.cpp
++++ b/package/WifiNet.cpp
+@@ -44,2 +44,3 @@ extern "C" {
+ #include "FuxiScanIE.h"
++#include "FuxiWifiSummary.h"
+ #include "WifiScanPolicy.h"
+@@ -1531,5 +1532,9 @@ int apple80211(bool set, apple80211req &rq) {
+     fill_result(out.scan.res, b, rq.req_len);
++    const uint32_t initialBytes = out.scan.res.elements_length;
+     fuxi_scan_complete(&out.scan.res, &b, &out.scan.extra, rq.req_len);
+     if (shouldLog) log(6, "wifi-net: scan result %u: %u MHz, %d dBm, %.*s", cursor, b.freq_mhz, b.signal_dbm, b.ssid_len, reinterpret_cast<const char *>(b.ssid));
+-    return copy_out(rq, &out.scan.res, sizeof out.scan.res); }
++    const int rc38 = copy_out(rq, &out.scan.res, sizeof out.scan.res);
++    if (!rc38) fuxi_wifi_scan38(b.freq_mhz, out.scan.extra.full_len, sheng_wifi_scan_elements_room(rq.req_len),
++                                initialBytes, out.scan.res.elements_length);
++    return rc38; }
+   case kCurrentNetwork: {
+@@ -1600,3 +1605,3 @@ errno_t if_ioctl(ifnet_t ifp, unsigned long cmd, void *data) {
+     if (wantSet32) {
+-      if (e) fuxi_wifi_mark32(FX32_SET_ERR, pair32);
++      if (e) { fuxi_wifi_mark32(FX32_SET_ERR, pair32); fuxi_wifi_seterr38((uint32_t)pair32); }
+       if (e == EOPNOTSUPP) fuxi_wifi_mark32(FX32_UNSUPPORTED_SET, pair32);
+diff --git a/porting.toml b/porting.toml
+index 9b12f2a74a8c8249f1dd3a951fc53dd1b5db270f..b8281fcb2107c849334bec0aea965c5cbd268433 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -158,3 +158,3 @@ paths = ["drivers/Ath12kWifi", "drivers/QcaBluetooth", "firmware/wcn7850/**", "f
+ inputs = ["Qualcomm WCN7850 Wi-Fi 7 (PCIe0 / MHI) and QCA Bluetooth HCI (QUP2 SE6 UART14)."]
+-configuration = ["Candidate scan path returns intact information elements up to 2048 bytes when the caller has room. Keeps the legacy 384-byte interface for other requests. Host tests only, no device result.", "FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
++configuration = ["Count delivered scan records and completed extensions, separate set errors for operation 383 from other operations. No extra radio traffic.", "Candidate scan path returns intact information elements up to 2048 bytes when the caller has room. Keeps the legacy 384-byte interface for other requests. Host tests only, no device result.", "FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
+ procedure = ["Compile Ath12kWifi (-Oz) and QcaBluetooth via build-fuxi-touch-hid-27.py and stage firmware/userspace via build-fuxi-runtime.py."]
+@@ -237,3 +237,3 @@ paths = ["drivers/QcomDwc3", "scripts/check-*", "scripts/pre-push-check.py", "sc
+ inputs = ["Qualcomm DWC3 USB Device + Host (UniXNU/QcomDwc3), BootWatchdogPolicy, fuxi-logdump, and host ASan+UBSan test suite."]
+-configuration = ["Build 32 adds a 496-byte record at offset 3584 in the existing header. Each slot contains an aggregate count, numeric result and timestamp. Snapshot overlap is flagged.", "Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
++configuration = ["Build 38 replaces ten recent request slots with 320 bytes of validated numeric service and scan statistics at offset 3264. Six request slots and both terminal samples remain. The log block count and timing are unchanged.", "Build 32 adds a 496-byte record at offset 3584 in the existing header. Each slot contains an aggregate count, numeric result and timestamp. Snapshot overlap is flagged.", "Build 29 retains FXPOST27 and the watchdog trace. A 640-byte numeric Wi-Fi record starts at 2944 in the checked header. It has 16 recent requests and separate success and failure slots.", "FXWTRACE 27 keeps the previous watchdog fields. FXPOST27 adds the option state, rejection count and first tick in the same checked header.", "usb=1; pre-push-check.py enforces config, patch, script, DTS, host test, hygiene, and porting-record gates."]
+ procedure = ["On log=1, validate the FXWTRACE v1 header CRC and inspect per-caller ping results, prior sync and panic path.", "Run python3 scripts/pre-push-check.py and inspect build-fuxi-usb-27.py --stage-only output."]

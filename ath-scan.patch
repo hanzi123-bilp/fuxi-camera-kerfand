@@ -1,0 +1,127 @@
+diff --git a/include/nw_abi.h b/include/nw_abi.h
+--- a/include/nw_abi.h
++++ b/include/nw_abi.h
+@@ -87,6 +87,15 @@
+  * NW_WIFI_SCAN_FREQUENCIES_MAX: the caller scans every channel instead. */
+ #define NW_WIFI_SCAN_FREQUENCIES_MAX 64
+ int nw_wifi_scan_frequencies(const uint8_t *ssid, size_t len, const uint32_t *mhz, size_t count);
++/* Optional scan extension. Keep nw_bss_info and all existing callers unchanged.
++ * full_len counts the prefix and tail together, or zero if the full record
++ * was unavailable. Only full_len - info.ie_len positive tail bytes are valid. */
++#define NW_SCAN_IE_MAX 2048u
++struct nw_bss_extra {
++  uint16_t full_len;
++  uint8_t tail[NW_SCAN_IE_MAX - sizeof(((struct nw_bss_info *)0)->ie)];
++};
++int nw_wifi_bss_get_scan(int index, struct nw_bss_info *info, struct nw_bss_extra *extra);
+ int nw_wifi_bss_count(void);
+ int nw_wifi_bss_get(int i, struct nw_bss_info *out);                     /* 0 on success; age_ms is taken at this call: the time since the
+                                                                           * network was last heard, sleep included; 0 for the joined one */
+diff --git a/src/nw_mainline.c b/src/nw_mainline.c
+--- a/src/nw_mainline.c
++++ b/src/nw_mainline.c
+@@ -12,7 +12,21 @@
+ #define UI_BSS_MAX 128
+ static spinlock_t boundary_lock;
+ static struct nw_wifi_status status;
+-static struct nw_bss_info *bsses;
++struct nw_ui_bss {
++  struct nw_bss_info info;
++  struct nw_bss_extra extra;
++};
++static struct nw_ui_bss *bsses;
++
++static void nw_cache_scan_ies(struct nw_ui_bss *slot, const uint8_t *data, size_t len) {
++  struct nw_bss_info *out = &slot->info;
++  const size_t head = len < sizeof(out->ie) ? len : sizeof(out->ie);
++  out->ie_len = (uint16_t)head;
++  if (head) memcpy(out->ie, data, head);
++  slot->extra.full_len = len <= NW_SCAN_IE_MAX ? (uint16_t)len : 0;
++  if (len > head && len <= NW_SCAN_IE_MAX)
++    memcpy(slot->extra.tail, data + head, len - head);
++}
+ static unsigned bss_count, rx_drops;
+ static struct nw_wifi_channel *channels_snap;
+ static unsigned channel_snap_count;
+@@ -99,7 +113,7 @@
+   int best = -200;
+   lx_shared_spin_lock(&boundary_lock);
+   for (unsigned i = 0; i < bss_count; i++) {
+-    const struct nw_bss_info *b = &bsses[i];
++    const struct nw_bss_info *b = &bsses[i].info;
+     if (b->signal_dbm <= best) continue;
+     for (unsigned o = 0; o + 2 <= b->ie_len && o + 2 + b->ie[o + 1] <= b->ie_len; o += 2 + b->ie[o + 1]) {
+       if (b->ie[o] == WLAN_EID_COUNTRY && b->ie[o + 1] >= 2 &&
+@@ -208,12 +222,12 @@
+     u64 heard = heard_at(entry->ts);
+     if (!joined && (bss_count == UI_BSS_MAX || (now > heard && now - heard > HELD_MS))) continue;
+     unsigned place = bss_count == UI_BSS_MAX ? UI_BSS_MAX - 1 : bss_count++;
+-    struct nw_bss_info *out = &bsses[place]; memset(out, 0, sizeof(*out)); bss_heard[place] = heard;
++    struct nw_bss_info *out = &bsses[place].info; memset(out, 0, sizeof(*out)); bss_heard[place] = heard;
+     memcpy(out->bssid, entry->pub.bssid, ETH_ALEN);
+     out->freq_mhz = entry->pub.channel->center_freq;
+     out->signal_dbm = rdev->wiphy.signal_type == CFG80211_SIGNAL_TYPE_MBM ? entry->pub.signal / 100 : entry->pub.signal;
+     out->caps = entry->pub.capability; out->beacon_int = entry->pub.beacon_interval;
+-    out->ie_len = min_t(size_t, ies->len, sizeof(out->ie)); memcpy(out->ie, ies->data, out->ie_len);
++    nw_cache_scan_ies(&bsses[place], ies->data, ies->len);
+     const struct element *ssid = cfg80211_find_elem(WLAN_EID_SSID, ies->data, ies->len);
+     if (ssid && ssid->datalen <= 32) { out->ssid_len = ssid->datalen; memcpy(out->ssid, ssid->data, ssid->datalen); }
+   }
+@@ -394,7 +408,7 @@
+     const void *address = nw_control_get(view, NW_CONTROL_ATTR_BSSID, &length);
+     if (address && length == ETH_ALEN) memcpy(status.bssid, address, ETH_ALEN);
+     if (!nw_control_get_u32(view, NW_CONTROL_ATTR_FREQUENCY, &value)) status.freq_mhz = value;
+-    for (unsigned i = 0; i < bss_count; i++) if (ether_addr_equal(bsses[i].bssid, status.bssid)) { status.signal_dbm = bsses[i].signal_dbm; break; }
++    for (unsigned i = 0; i < bss_count; i++) if (ether_addr_equal(bsses[i].info.bssid, status.bssid)) { status.signal_dbm = bsses[i].info.signal_dbm; break; }
+     if (!nw_control_get_u32(view, NW_CONTROL_ATTR_SIGNAL, &value) && (s32)value >= -127 && (s32)value < 0)
+       status.signal_dbm = (s32)value;
+     break;
+@@ -549,7 +563,7 @@
+    * first scan, leaving upstream free to expand its search on a later retry. */
+   int best_signal = -200;
+   for (unsigned i = 0; i < bss_count; i++) {
+-    const struct nw_bss_info *bss = &bsses[i];
++    const struct nw_bss_info *bss = &bsses[i].info;
+     if (bss->ssid_len != length || memcmp(bss->ssid, ssid, length) ||
+         (address && !ether_addr_equal(address, bss->bssid)) || bss->signal_dbm <= best_signal) continue;
+     best_signal = bss->signal_dbm; ui.frequency = bss->freq_mhz;
+@@ -588,17 +602,28 @@
+   if (!enabled) nw_awdl_bridge_radio_off();
+ }
+ int nw_wifi_bss_count(void) { lx_shared_spin_lock(&boundary_lock); unsigned count = bss_count; lx_shared_spin_unlock(&boundary_lock); return count; }
+-int nw_wifi_bss_get(int index, struct nw_bss_info *out) {
++int nw_wifi_bss_get_scan(int index, struct nw_bss_info *out, struct nw_bss_extra *extra) {
+   if (!out) return -EINVAL; lx_shared_spin_lock(&boundary_lock);
+   int result = index < 0 || (unsigned)index >= bss_count ? -ENOENT : 0;
+   if (!result) {
+-    *out = bsses[index];
++    const struct nw_ui_bss *slot = &bsses[index];
++    *out = slot->info;
++    /* The extension and header belong to one scan generation. No second lookup. */
++    if (extra) {
++      const unsigned len = slot->extra.full_len;
++      extra->full_len = len <= NW_SCAN_IE_MAX ? (uint16_t)len : 0;
++      if (len > sizeof(out->ie) && len <= NW_SCAN_IE_MAX)
++        memcpy(extra->tail, slot->extra.tail, len - sizeof(out->ie));
++    }
+     /* The joined network is heard for as long as the link is up: mac80211 ends the link when its beacons stop. */
+     bool joined = status.state >= NW_STA_AUTH && ether_addr_equal(out->bssid, status.bssid);
+     u64 now = lx_boottime_ns() / 1000000ULL, age = joined || now < bss_heard[index] ? 0 : now - bss_heard[index];
+     out->age_ms = min_t(u64, age, U32_MAX);
+   }
+   lx_shared_spin_unlock(&boundary_lock); return result;
++}
++int nw_wifi_bss_get(int index, struct nw_bss_info *out) {
++  return nw_wifi_bss_get_scan(index, out, NULL);
+ }
+ void nw_wifi_status_get(struct nw_wifi_status *out) { lx_shared_spin_lock(&boundary_lock); *out = status; lx_shared_spin_unlock(&boundary_lock); }
+ int nw_wifi_channels_get(struct nw_wifi_channel *out, int max_count, char *alpha2_out) {
+@@ -976,7 +1001,7 @@
+   cancel_work_sync(&transmit_work);
+   while (nw_mainline_tx_pending()) transmit();
+   lx_shared_spin_lock(&boundary_lock);
+-  struct nw_bss_info *snapshot = bsses; bsses = NULL; bss_count = 0;
++  struct nw_ui_bss *snapshot = bsses; bsses = NULL; bss_count = 0;
+   struct nw_wifi_channel *csnap = channels_snap; channels_snap = NULL; channel_snap_count = 0;
+   struct tx_slot *ring = tx_ring; tx_ring = NULL; tx_head = tx_tail = tx_count = tx_bytes = 0;
+   lx_shared_spin_unlock(&boundary_lock);

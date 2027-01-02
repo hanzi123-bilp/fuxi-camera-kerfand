@@ -1,0 +1,89 @@
+diff --git a/package/FuxiScanIE.h b/package/FuxiScanIE.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0ce1e89e71ad76ec50d4085aefffb8adf4163bb
+--- /dev/null
++++ b/package/FuxiScanIE.h
+@@ -0,0 +1,36 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Extend only a complete scan record. Never manufacture or rewrite any IE.
++#pragma once
++#include "nw_abi.h"
++#include "WifiScanResult.h"
++
++static inline void fuxi_scan_complete(struct sheng_wifi_scan_result *r, const struct nw_bss_info *b,
++                                      const struct nw_bss_extra *extra, uint32_t request) {
++    const size_t n = extra->full_len;
++    const size_t head = sizeof(b->ie);
++    const size_t room = sheng_wifi_scan_elements_room(request);
++    const size_t legacy = r->elements_length;
++    if (!n || n > sizeof(r->elements) || n > NW_SCAN_IE_MAX || !room ||
++        b->ie_len != (n < head ? n : head) || legacy != (room < b->ie_len ? room : b->ie_len)) return;
++    if (n == legacy) return;
++    // This buffer is the zero-initialized scan reply, never mapped into userspace.
++    uint8_t *ie = r->elements;
++    memcpy(ie, b->ie, b->ie_len);
++    if (n > head) memcpy(ie + head, extra->tail, n - head);
++    size_t p = 0, keep = legacy;
++    int rsn = 0;
++    while (n - p >= 2u) {
++        const size_t end = p + 2u + ie[p+1];
++        if (end > n) break;
++        // If a small caller cuts just the final optional capability element,
++        // honor its limit at the preceding boundary. Do not omit anything else.
++        if (end == n && p < legacy && legacy < end && n > room && rsn &&
++            (ie[p] == 45 || ie[p] == 61 || ie[p] == 127 || ie[p] == 191 || ie[p] == 192)) keep = p;
++        if (ie[p] == 48 && ie[p+1] >= 18 && end <= legacy) rsn = 1;
++        p = end;
++    }
++    if (p == n && n <= room) keep = n;
++    if (p != n) keep = legacy;
++    if (keep < n) memset(ie + keep, 0, n - keep);
++    r->elements_length = (uint16_t)keep;
++}
+diff --git a/package/WifiNet.cpp b/package/WifiNet.cpp
+index 940e96110d9d99698041f6e49d74dcbef81d04f2..05604e2bb3fcaf3b9bc855a7ecf6b5760fbf170a 100644
+--- a/package/WifiNet.cpp
++++ b/package/WifiNet.cpp
+@@ -43,2 +43,3 @@ extern "C" {
+ #include "WifiScanResult.h"
++#include "FuxiScanIE.h"
+ #include "WifiScanPolicy.h"
+@@ -1231,3 +1232,5 @@ int apple80211(bool set, apple80211req &rq) {
+   // (not on the stack: the largest answer is 4824 bytes)
+-  union Out { uint8_t raw[5120]; channels_list chans; scan_result res; };
++  struct ExtendedScan { scan_result res; nw_bss_extra extra; };
++  union Out { uint8_t raw[5120]; channels_list chans; scan_result res; ExtendedScan scan; };
++  static_assert(sizeof(Out) == 5120 && sizeof(ExtendedScan) <= 5120, "keep existing ioctl allocation");
+   Out *outp = static_cast<Out *>(IOMallocData(sizeof(Out)));
+@@ -1496,3 +1499,3 @@ int apple80211(bool set, apple80211req &rq) {
+     for (;;) {
+-      if (cursor >= static_cast<unsigned>(count) || nw_wifi_bss_get(static_cast<int>(cursor), &b)) {
++      if (cursor >= static_cast<unsigned>(count) || nw_wifi_bss_get_scan(static_cast<int>(cursor), &b, &out.scan.extra)) {
+         static unsigned drained;
+@@ -1527,5 +1530,6 @@ int apple80211(bool set, apple80211req &rq) {
+     }
+-    fill_result(out.res, b, rq.req_len);
++    fill_result(out.scan.res, b, rq.req_len);
++    fuxi_scan_complete(&out.scan.res, &b, &out.scan.extra, rq.req_len);
+     if (shouldLog) log(6, "wifi-net: scan result %u: %u MHz, %d dBm, %.*s", cursor, b.freq_mhz, b.signal_dbm, b.ssid_len, reinterpret_cast<const char *>(b.ssid));
+-    return copy_out(rq, &out.res, sizeof out.res); }
++    return copy_out(rq, &out.scan.res, sizeof out.scan.res); }
+   case kCurrentNetwork: {
+diff --git a/porting.toml b/porting.toml
+index 6459a026ca75fd7dfdca381dda8f1ed612efc3cc..9b12f2a74a8c8249f1dd3a951fc53dd1b5db270f 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -158,3 +158,3 @@ paths = ["drivers/Ath12kWifi", "drivers/QcaBluetooth", "firmware/wcn7850/**", "f
+ inputs = ["Qualcomm WCN7850 Wi-Fi 7 (PCIe0 / MHI) and QCA Bluetooth HCI (QUP2 SE6 UART14)."]
+-configuration = ["FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
++configuration = ["Candidate scan path returns intact information elements up to 2048 bytes when the caller has room. Keeps the legacy 384-byte interface for other requests. Host tests only, no device result.", "FW32 counts Apple80211 GET/SET, join, lower status and control results separately from FXWIFI29. No radio, association or retry settings change.", "FXWIFI29 follows Apple80211 join requests through validation, switch drain, submission and asynchronous result. Radio behavior and timeouts are unchanged.", "wifi=5, awdl=1, bluetooth=1; 16 KiB signed Wi-Fi/BT userspace helpers and merged launchd cache."]
+ procedure = ["Compile Ath12kWifi (-Oz) and QcaBluetooth via build-fuxi-touch-hid-27.py and stage firmware/userspace via build-fuxi-runtime.py."]
+diff --git a/scripts/build-ath12k-wifi.py b/scripts/build-ath12k-wifi.py
+index 8c40967f705ff94061193e9874377eea69ede2f8..548b3fd18c8761685a4a36ad138549d4c41dfde4 100644
+--- a/scripts/build-ath12k-wifi.py
++++ b/scripts/build-ath12k-wifi.py
+@@ -94,3 +94,3 @@ keep = {'_nw_wifi_start', '_nw_wifi_step', '_nw_wifi_stop', '_nw_wifi_stats', '_
+         '_nw_wifi_scan_frequencies', '_nw_wifi_bss_count',
+-        '_nw_wifi_bss_get', '_nw_wifi_connect', '_nw_wifi_disconnect', '_nw_wifi_teardown_pending', '_nw_wifi_tx', '_nw_wifi_status_get', '_nw_wifi_where',
++        '_nw_wifi_bss_get', '_nw_wifi_bss_get_scan', '_nw_wifi_connect', '_nw_wifi_disconnect', '_nw_wifi_teardown_pending', '_nw_wifi_tx', '_nw_wifi_status_get', '_nw_wifi_where',
+         '_nw_wifi_power',
